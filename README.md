@@ -1,22 +1,105 @@
 # Whenkit
 
-Whenkit reads iCalendar subscriptions and Apple Calendar. Local agents can use the CLI, HTTP or MCP to find available time. The owner selects access per calendar and per agent. Details adds organizer, invitees, RSVP status, meeting links and notes to Travel access.
+Find free time across Apple Calendar and iCalendar subscriptions. Whenkit reads events without changing them. You choose what you and each local agent can see on each calendar.
 
-See the [changelog](apps/cli/CHANGELOG.md) for the version in this branch and [npm](https://www.npmjs.com/package/whenkit) for the published version. The 0.0.1 preview only supports `doctor`, `auth` and `probe`. Follow [Run locally](#run-locally) to try the latest code.
+## Get started
 
-You can work on iCalendar subscriptions, the CLI and the core without an Apple Developer account. The official Apple Calendar companion requires a signed build.
+Use Node.js 22.23.4 or later with npm on macOS or Linux. Run the [published CLI](https://www.npmjs.com/package/whenkit) in an interactive terminal. You do not need a global install or Xcode.
+
+```sh
+npx whenkit setup
+```
+
+Choose a source. Run setup again to add another source. You can use both together.
+
+- **Connect Apple Calendar** requires macOS 14 or later on Apple Silicon. The npm package includes the signed and notarized app. macOS requires full access to read events. Allow it only if the prompt names **Whenkit**.
+- **Add an iCal subscription** works on macOS and Linux. Name the calendar and paste its HTTPS or `webcal://` subscription link at the hidden prompt. Treat the link like a password. Whenkit stores it in plain text under `~/.whenkit` in a file only your account can read.
+
+Use ↑ and ↓ to move. Press Space to select calendars, then Enter to continue. Choose an access level for each calendar. New calendars start at **Off**.
+
+| Access | What you can see |
+| --- | --- |
+| Off | Nothing |
+| Busy | Occupied times only |
+| Agenda | Event titles, dates and times |
+| Travel | Agenda plus locations and coordinates when available |
+| Details | Travel plus organizer, invitees, email addresses, RSVP status, meeting links, event links and notes when available |
+
+Press Enter to keep each suggested alias or type a new one. Review the changes and type `y` to save. Pressing Enter at the confirmation leaves your permissions unchanged.
+
+```sh
+npx whenkit calendars
+npx whenkit today
+```
+
+Check that each selected calendar appears with its alias, access level and ID. To change access later, run setup and choose **Configure existing calendars**. Select every calendar you want to keep.
+
+## Find free time
+
+Find gaps of at least 30 minutes tomorrow between 09:00 and 17:00.
+
+```sh
+npx whenkit free --tomorrow --duration 30m --between 09:00-17:00
+```
+
+Whenkit returns each full gap. It does not book a meeting. For subscriptions, check that the publisher includes the dates you need.
+
+```sh
+npx whenkit tomorrow
+npx whenkit week
+npx whenkit next
+npx whenkit free --help
+```
+
+See [daily commands](apps/cli/README.md#daily-commands) for time zones, buffers and calendar filters. Use `npx whenkit` wherever the guide shows `whenkit`.
+
+## Agent setup
+
+Local agents can use the CLI, HTTP or MCP. Each agent needs its own permissions. To preview a request for busy times without reading events or granting access, run this command.
+
+```sh
+npx whenkit mcp install planner --alias Schedule --access busy --dry-run --json
+```
+
+Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS](apps/cli/README.md#agent-assisted-setup-on-macos) or [manual setup for scripts and agents](apps/cli/README.md#manual-setup-for-scripts-and-agents). Grant **Details** only to trusted clients. Notes and links can contain passwords.
+
+## Troubleshooting
+
+Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calendar access.
+
+| Symptom | What to do |
+| --- | --- |
+| `command not found: whenkit` | Run `npx whenkit setup` instead of `whenkit setup`. |
+| npm reports `EBADENGINE` | Run `node --version`. Upgrade to Node.js 22.23.4 or later. |
+| The CLI does not recognize `setup` | Check `npx whenkit --version`. The 0.0.1 preview only supports `doctor`, `auth` and `probe`. Run `npx whenkit@latest setup`. |
+| `Choose your personal calendars first.` | Run `npx whenkit setup`. Select at least one calendar, choose **Busy** or higher and type `y` to save. |
+| Apple Calendar access is denied | Open **System Settings → Privacy & Security → Calendars**. Allow **Whenkit**, then run `npx whenkit setup` again. |
+| `Cannot verify subscription.` | Use the direct calendar feed link. Check that the host is publicly reachable over HTTPS on port 443 without redirects. Whenkit converts `webcal://` to HTTPS. See [connections](apps/cli/README.md#connections). |
+| `Set WHENKIT_TOKEN for this client.` | For personal access, run directly in a terminal without pipes or redirects. Leave `WHENKIT_TOKEN` and `WHENKIT_TOKEN_FILE` unset. For automation, use a [scoped credential](apps/cli/README.md#manual-setup-for-scripts-and-agents). |
+| `Calendar read failed. Availability unknown.` | Run `npx whenkit doctor`. Restore access to the failed source and repeat the query before you assume the time is free. |
 
 ## Develop
 
-Use Node 24 and npm 11. The CLI also runs on Node 22.23.4. Use Xcode with Swift 6 for native tests and Python 3 for the CLI terminal tests.
+Use Node.js 24 and npm 11. CLI terminal tests need Python 3. Native tests need macOS and Xcode with Swift 6. You can build the CLI and work on subscriptions and the core without an Apple Developer account.
 
 ```sh
+git clone https://github.com/nkootstra/whenkit.git
+cd whenkit
 npm ci --ignore-scripts
-npm run check
 npm run build
 ```
 
-Run `npm test -- --filter=@whenkit/core --filter=@whenkit/ical` to test the scheduling rules without Xcode, macOS or calendar permissions. Turbo builds workspace dependencies first. The ordinary build does not use a signing key.
+Run the full checks on macOS.
+
+```sh
+npm run check -- --concurrency=1
+```
+
+To test the scheduling rules without Xcode, macOS or calendar permissions, run the core and iCalendar tests. Turbo builds workspace dependencies first. The ordinary build does not use a signing key.
+
+```sh
+npm test -- --filter=@whenkit/core --filter=@whenkit/ical
+```
 
 ### Test coverage
 
@@ -26,18 +109,14 @@ The coverage run compiles an isolated copy with source maps. It includes CLI chi
 
 Native tests use unsaved EventKit objects and simulate permission changes. The [signed app checks](docs/macos-permissions.md) cover the macOS prompt and system permission switch.
 
-## Run locally
+### Run locally
 
-The ordinary build can read iCalendar subscriptions. For Apple Calendar, follow the [signed build instructions](docs/macos-permissions.md) on an Apple Silicon Mac. Run the [setup and query examples](apps/cli/README.md). To use the local build from the repository root, start with this command.
+The ordinary build can read iCalendar subscriptions. For Apple Calendar, follow the [signed build instructions](docs/macos-permissions.md) on an Apple Silicon Mac. Run the [setup and query examples](apps/cli/README.md). Run these commands from the repository root to use the local build.
 
 ```sh
 node apps/cli/dist/cli.js setup
 node apps/cli/dist/cli.js today
 ```
-
-## Agent setup
-
-See the [Whenkit skill](skills/whenkit/SKILL.md) and [agent setup guide](apps/cli/README.md#agent-assisted-setup-on-macos). Preview a read-only request with `node apps/cli/dist/cli.js mcp install planner --dry-run --json`.
 
 ## Packages
 
@@ -48,7 +127,7 @@ See the [Whenkit skill](skills/whenkit/SKILL.md) and [agent setup guide](apps/cl
 | [@whenkit/eventkit](packages/eventkit) | Swift EventKit reader, signed companion and private communication with Node |
 | [whenkit](apps/cli) | Owner commands, local service, CLI, HTTP API and MCP tools |
 
-See [provider and privacy decisions](docs/architecture.md) and [npm release instructions](docs/npm-release.md).
+See [provider and privacy decisions](docs/architecture.md), the [changelog](apps/cli/CHANGELOG.md) and [npm release instructions](docs/npm-release.md).
 
 ## Contributing
 
@@ -59,3 +138,7 @@ feat: add a calendar provider
 fix(cli): handle empty input
 feat(core)!: change the calendar query contract
 ```
+
+## License
+
+[MIT](LICENSE)

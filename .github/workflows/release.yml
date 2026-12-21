@@ -1,0 +1,122 @@
+name: Release
+run-name: ${{ inputs.mode }} Whenkit from ${{ github.ref_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish to npm and GitHub, or verify without publishing
+        required: true
+        type: choice
+        default: publish
+        options: [publish, verify]
+
+permissions: {}
+concurrency:
+  group: whenkit-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'nkootstra/whenkit' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: apple-signing
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Require passing main checks and release notes
+        id: prepare
+        env:
+          MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')
+          [[ "$result" == success ]] || { echo "Wait for Check on main to pass."; exit 1; }
+          bash scripts/prepare-release.sh
+      - name: Test and build the companion
+        run: |
+          npm ci --ignore-scripts
+          npm run check -- --force
+          cd packages/eventkit
+          bash native/bundle.sh
+      - name: Sign with Developer ID
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: bash scripts/sign-release.sh
+      - name: Notarize and staple the ticket
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash scripts/notarize.sh
+      - name: Install and verify the npm archive
+        run: bash scripts/verify-release.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: whenkit-${{ steps.prepare.outputs.version }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            dist/release/whenkit-*.tgz
+            dist/release/SHA256SUMS
+            dist/release/notes.md
+
+  publish:
+    if: inputs.mode == 'publish'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: dist/release
+          merge-multiple: true
+      - name: Publish the verified archive with npm OIDC
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-release.sh
+
+  release:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+      - name: Create the tag and GitHub Release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Whenkit $VERSION" --notes-file notes.md "whenkit-$VERSION.tgz" SHA256SUMS

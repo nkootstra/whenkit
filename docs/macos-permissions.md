@@ -2,6 +2,8 @@
 
 Use the signed Whenkit.app as the only EventKit reader. Launch it through macOS Launch Services. Running the executable inside the app directly can attribute Calendar access to the terminal host.
 
+For normal releases, use the [Release workflow](npm-release.md). These instructions cover local verification.
+
 ## Development and signing
 
 Run `npm run check` on macOS to test the Swift package without signing or granting Calendar access. The steps below are for maintainers who build the official companion.

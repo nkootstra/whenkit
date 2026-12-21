@@ -12,6 +12,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: bash scripts/release.test.sh
       - run: npm run build
       - run: npm test -- --filter=@whenkit/core --filter=@whenkit/ical
       - run: npm test -w whenkit

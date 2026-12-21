@@ -67,7 +67,7 @@ whenkit connections
 whenkit doctor
 ```
 
-Apple Calendar requires macOS 14 or later on Apple Silicon. The signed Swift app has not been notarized. Keep macOS security controls enabled. Approve access only if the macOS prompt names Whenkit. EventKit requires full access for reads. The existing `whenkit auth` command also connects Apple Calendar.
+Apple Calendar requires macOS 14 or later on Apple Silicon. The 0.1.0 release build includes a Developer ID signature and a stapled Apple notarization ticket. Keep macOS security controls enabled. Approve access only if the macOS prompt names Whenkit. EventKit requires full access for reads. The existing `whenkit auth` command also connects Apple Calendar.
 
 For subscriptions, paste the link at the hidden prompt. Use a public HTTPS endpoint on port 443. Whenkit upgrades webcal links to HTTPS and rejects redirects. Treat private links like passwords. Whenkit stores each link in a plain text file under `~/.whenkit` with owner-only permissions.
 

@@ -11,10 +11,40 @@ npm ci --ignore-scripts
 npm test
 security find-identity -v -p codesigning
 WHENKIT_SIGN_IDENTITY="<certificate fingerprint>" npm run package:mac
-npm run test:package
 ```
 
 The build requests a timestamp from Apple. The package check installs the archive in a temporary directory with install scripts disabled. It prints the install path. The app has a hardened runtime and the Calendar entitlement. The 0.0.1 preview has not been notarized.
+
+## Notarize and test the release archive
+
+After signing, submit the app to Apple. Use a Keychain profile configured with `xcrun notarytool store-credentials` for the signing team. Run these commands from the repository root.
+
+```sh
+app=apps/cli/dist/Whenkit.app
+ditto -c -k --keepParent "$app" apps/cli/dist/Whenkit.zip
+xcrun notarytool submit apps/cli/dist/Whenkit.zip --keychain-profile "<profile>" --wait
+```
+
+Continue only when Apple reports `Accepted`. Staple the ticket before packing. Repeat notarization if you rebuild or sign the app again.
+
+```sh
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+spctl --assess --type execute --verbose=4 "$app"
+npm run test:package
+```
+
+Use the directory from `Verified installation at` to check the copy installed by npm.
+
+```sh
+prefix="<installation directory>"
+installed="$prefix/lib/node_modules/whenkit/dist/Whenkit.app"
+codesign --verify --strict "$installed"
+xcrun stapler validate "$installed"
+spctl --assess --type execute --verbose=4 "$installed"
+```
+
+Gatekeeper must report `accepted` and `source=Notarized Developer ID`. Publish only the tested archive from that directory.
 
 ## Local checks
 

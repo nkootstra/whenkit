@@ -48,7 +48,7 @@ jobs:
       - name: Test and build the companion
         run: |
           npm ci --ignore-scripts
-          npm run check -- --force
+          npm run check -- --force --concurrency=1
           cd packages/eventkit
           bash native/bundle.sh
       - name: Sign with Developer ID

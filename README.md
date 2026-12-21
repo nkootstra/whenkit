@@ -49,3 +49,13 @@ See the [Whenkit skill](skills/whenkit/SKILL.md) and [agent setup guide](apps/cl
 | [whenkit](apps/cli) | Owner commands, local service, CLI, HTTP API and MCP tools |
 
 See [provider and privacy decisions](docs/architecture.md) and [npm release instructions](docs/npm-release.md).
+
+## Contributing
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for each commit subject and the PR title. CI accepts `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` and `test`. A scope is optional. Add `!` before the colon for a breaking change.
+
+```text
+feat: add a calendar provider
+fix(cli): handle empty input
+feat(core)!: change the calendar query contract
+```

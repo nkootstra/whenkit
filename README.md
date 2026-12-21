@@ -2,7 +2,9 @@
 
 Whenkit reads iCalendar subscriptions and Apple Calendar. Local agents can use the CLI, HTTP or MCP to find available time. The owner selects access per calendar and per agent. Details adds organizer, invitees, RSVP status, meeting links and notes to Travel access.
 
-The workspace contains the **0.1.0 local beta**. The public 0.0.1 preview only supports doctor, auth and probe.
+This repository contains the **0.1.0 beta**. The 0.0.1 preview on npm only supports `doctor`, `auth` and `probe`. Follow [Run locally](#run-locally) to try the beta from source.
+
+You can work on iCalendar subscriptions, the CLI and the core without an Apple Developer account. The official Apple Calendar companion requires a signed build.
 
 ## Develop
 

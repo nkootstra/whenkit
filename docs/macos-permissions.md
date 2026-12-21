@@ -2,6 +2,10 @@
 
 Use the signed Whenkit.app as the only EventKit reader. Launch it through macOS Launch Services. Running the executable inside the app directly can attribute Calendar access to the terminal host.
 
+## Development and signing
+
+Run `npm run check` on macOS to test the Swift package without signing or granting Calendar access. The steps below are for maintainers who build the official companion.
+
 ## Build and check
 
 Use an Apple Silicon Mac with macOS 14 or later, Node 24, Xcode with Swift 6, and a Developer ID Application certificate. The CLI checks the app identifier `nl.nkootstra.whenkit` and Apple team `WQ8V5KRNUG`. Use a certificate from that team.
@@ -55,37 +59,13 @@ Gatekeeper must report `accepted` and `source=Notarized Developer ID`. Publish o
 
 Exit code 0 means success. Code 2 means invalid usage. Code 3 means access is missing or the owner cancelled. Code 4 means the result is unavailable or incomplete.
 
-## Evidence from 21 December 2026
+## Verify calendar access before release
 
-| Check | Result on macOS 27.0.1, Apple Silicon |
-| --- | --- |
-| Standalone experiment | macOS attributed the helper launched here to Orca. It retained access after Whenkit lost access. Excluded from the package. |
-| Signed experiment with identifier ending in .probe | Whenkit had its own Calendar switch. Two signed builds at separate paths retained access. Both denied reads after revocation. |
-| Independent comparison | A temporary signed experiment selected two calendars by unique name because the picker could not be automated. Its counts of 1 and 0 matched Calendar for 22 December. |
-| Project app with a new identifier | Verified the installed signature and protocol. Doctor reported notDetermined. The interactive probe exited with code 3 without requesting access. Removing the app caused doctor to exit with code 4. |
+Use a dedicated test calendar. Keep personal calendars and agent credentials out of test logs. Run the installed CLI from the temporary directory printed by the package check.
 
-## Project preview checks
-
-On the same Mac, the owner granted access to the project app. The installed CLI reported fullAccess ten times in succession. A fast exit previously caused open -W to return status 1 even when the app wrote a complete reply. The CLI now checks that reply and rejects missing or invalid data.
-
-Computer Use could not reach the installed calendar picker. A temporary signed build with the same project identifier supplied the two selections in place of the picker. The preview CLI and EventKit read path returned [1,0] for 22 December. This matched the Calendar week view. The temporary build was deleted and its selection code is absent from the archive.
-
-## Remaining checks
-
-Verify the installed picker against Calendar. Check permission after a reboot. Repeat on the Mac mini without Xcode. Test revocation during a read when the long-lived reader is available.
-
-After the test, I reset Calendar permission for nl.nkootstra.whenkit with tccutil. The installed doctor and probe commands both reported notDetermined. The probe returned exit code 3 without calendar data.
-
-## Local beta verification
-
-On 21 December 2026 the signed local 0.1.0 build ran on Apple Silicon with macOS 27.0.1. The Mac already had Calendar access enabled for the project app. All setup credentials and grants used a temporary home directory.
-
-The test used two temporary events in one dedicated iCloud calendar. The events ran from 09:00 to 09:45 and from 09:30 to 10:15 on 22 December, in Europe/Amsterdam. Each event had a different station as its text location. The signed reader had no write operations. A separate local fixture created and removed those events.
-
-The CLI, HTTP and MCP reported a gap from 10:15 to 12:00 for a 30-minute request. Only the travel profile received locations. Busy received one merged interval. The test also verified a grant downgrade, credential revocation, pause and resume. The HTTP listener bound only to 127.0.0.1. The installed package ran on Node 22.23.4 and Node 24.22.1. Coordinates were covered by synthetic tests.
-
-## Upgrade and permission review
-
-On 21 December 2026, the public 0.0.1 preview and the signed local 0.1.0 beta reported full Calendar access before and after an in-place upgrade in a temporary installation directory. The test used a separate home directory for the profile.
-
-A temporary event in the dedicated iCloud calendar included a station and a Google Meet link. Details returned both. Travel kept the station and omitted the link. Declining removal kept the event readable. Confirming removal blocked the next personal read and left the Apple Calendar connection in place. The test removed the event and verified its absence in Calendar.
+1. Run `whenkit doctor` before and after an in-place upgrade. Check that the signed app retains the existing permission.
+2. Create two temporary events for tomorrow in Calendar. Schedule them from 09:00 to 09:45 and from 09:30 to 10:15. Add a location and a sample meeting link to one event.
+3. Run `whenkit setup`. Select only the test calendar. Confirm that Details shows the location and meeting link. Change access to Travel and verify that the location remains and the meeting link disappears.
+4. Choose Busy. Check that the events form one busy interval. Run `whenkit free --tomorrow --duration 30m --between 09:00-12:00`. The available interval should run from 10:15 to 12:00.
+5. Set the last calendar to Off. Decline removal and verify that access remains. Repeat and confirm removal. The next personal read must fail. The connection must remain available.
+6. Delete the temporary events and verify their removal in Calendar. Restore the original Whenkit permission in System Settings if you changed it.

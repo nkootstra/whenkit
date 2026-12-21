@@ -1,0 +1,128 @@
+# Whenkit
+
+Read Apple Calendar and iCalendar subscriptions. Find available time across selected calendars. Give each agent its own view. Whenkit cannot change events or publish calendars.
+
+## Start in a terminal
+
+Use the local beta with Node 22.23.4 or later on macOS or Linux.
+
+```sh
+whenkit setup
+whenkit today
+whenkit free --tomorrow --duration 30m --between 09:00-17:00
+```
+
+Run `whenkit setup` to connect another calendar at any time.
+
+- Choose **Add an iCal subscription**. Enter a name, then paste the URL at the hidden prompt. Choose access for the new feed. Your existing personal and agent permissions stay unchanged.
+- Choose **Connect Apple Calendar** to authorize Apple Calendar on a supported Mac.
+- Choose **Manage existing connections** to review connections or disconnect an unused one.
+- Choose **Configure existing calendars** to replace your personal selection.
+
+Use ↑ and ↓ or `k` and `j` to move. Press Space to select or clear a calendar. Press Enter to continue. Press Esc to cancel a menu. If you cancel calendar selection, the connection stays available.
+
+When you edit a profile, setup selects its current calendars and keeps their access levels and aliases. New calendars start at **Off**. Choose access for each selected calendar. Press Enter to keep its alias or type a new one. Review the entries marked **Add**, **Change**, **Keep** and **Remove**. Type `y` to save. Press Enter to leave the profile unchanged.
+
+To remove all access for an existing profile, clear all calendars or set each one to **Off**. Confirm removal to delete that profile. This also invalidates its agent token, if present. Other profiles, calendar connections and macOS permissions stay unchanged.
+
+| Choice | Visible information |
+| --- | --- |
+| Off | Nothing |
+| Busy | Occupied times |
+| Agenda | Titles, dates and times |
+| Travel | Agenda plus locations and coordinates when available |
+| Details | Travel plus organizer, invitees, email addresses, RSVP status, meeting and event links, and notes |
+
+Existing permissions stay unchanged until you edit them. To add Details for yourself, run `whenkit setup`, choose **Configure existing calendars**, and select every calendar you want to keep. Choose **Details** only for calendars where you want these fields. Use `whenkit agent edit NAME` to change an agent’s grants separately.
+
+With Details, `today`, `tomorrow`, `week` and `next` show the extra fields when available. JSON and MCP events use `details.organizer`, `details.attendees`, `details.meetingUrl`, `details.eventUrl` and `details.notes`. Participants can include a name, email, role, response status and a current-user flag. A provider can omit or hide these values. An absent guest list does not prove that nobody was invited.
+
+Whenkit prefers an explicit HTTPS conference link. It also recognizes common Google Meet, Zoom, Teams and Webex links in the event URL, location, notes or title. It never opens links or downloads attachments. Recognized meeting links in titles and locations are masked for lower access levels. Other sensitive text can still appear in those fields. Choose Busy if titles are private. Notes and links may include passwords. Share Details only with trusted clients.
+
+Travel does not calculate routes. Busy times can reveal patterns.
+
+Personal reads run directly in your terminal. Keep `WHENKIT_TOKEN` unset for owner commands. A token always selects client access. Scripts, pipes and redirected reads require a scoped credential. Keep both WHENKIT_TOKEN and WHENKIT_TOKEN_FILE unset in the owner terminal.
+
+## Daily commands
+
+```sh
+whenkit calendars
+whenkit tomorrow --tz Europe/Amsterdam
+whenkit week
+whenkit next
+whenkit busy --tomorrow
+whenkit free --duration 30m --between 09:00-17:00 --buffer 15m
+```
+
+Week starts on Monday. Next searches seven days for the next timed entry. Use `--calendars ID,ID` to narrow a query. Free returns entire matching gaps. Use `--between` to set working hours for a query. A buffer leaves time before and after each busy interval, including nearby events outside those hours. A failed read means availability is unknown.
+
+Use `whenkit free --help` for examples or `whenkit help free --json` for structured help. Add `--json` to reads for machine output. Errors go to stderr with a code, message and suggested command. Use `whenkit completion zsh`, `bash` or `fish` to print completion code for top-level commands.
+
+## Connections
+
+```sh
+whenkit connect apple
+whenkit connect ical Holidays
+whenkit connections
+whenkit doctor
+```
+
+Apple Calendar requires macOS 14 or later on Apple Silicon. The 0.1.0 release build includes a Developer ID signature and a stapled Apple notarization ticket. Keep macOS security controls enabled. Approve access only if the macOS prompt names Whenkit. EventKit requires full access for reads. The existing `whenkit auth` command also connects Apple Calendar.
+
+For subscriptions, paste the link at the hidden prompt. Use a public HTTPS endpoint on port 443. Whenkit upgrades webcal links to HTTPS and rejects redirects. Treat private links like passwords. Whenkit stores each link in a plain text file under `~/.whenkit` with owner-only permissions.
+
+Each time query fetches the selected feeds again. The server sees these requests. A read covers only events the publisher includes. Check the date range before relying on a feed. The `readAt` field shows when Whenkit finished reading. The publisher can still have old data.
+
+After adding a source, run `whenkit setup` to select calendars. To remove a connection, first edit or revoke the profiles that use it. Then run `whenkit disconnect ID`. Removing Apple Calendar leaves macOS permissions unchanged. Restart any running service after connection changes.
+
+## Agent-assisted setup on macOS
+
+Use the signed build on Apple Silicon. An agent can check readiness and preview its request without reading events or prompting the owner.
+
+```sh
+whenkit capabilities --json
+whenkit status --json
+whenkit mcp install planner --alias Schedule --access busy --dry-run --json
+```
+
+If the owner has not chosen an access level for this agent, use the chat client's question tool. The `accessQuestion` field in `whenkit capabilities --json` provides the question and option labels. Pass the selected access value to both commands. Off has a null value and skips the request. The owner's personal selection does not apply to a new agent.
+
+To ask the owner to approve the request, use the following command.
+
+```sh
+whenkit mcp install planner --alias Schedule --access busy --request --json
+```
+
+The owner selects one calendar in Whenkit. Busy access shares times only. Agenda adds titles. Travel adds locations and coordinates. Use `--access details` only with approval to share participant data, links and notes. Check the requested profile and permissions. The caller chooses its profile name. Whenkit cannot verify the caller's identity.
+
+Add `--apple` to connect Apple Calendar on first use. macOS permission is separate from the profile grant. For an existing subscription, select the feed from the same menu. Use `whenkit discover --request --json` only if you want to disclose one calendar name and account before granting access. Supply the returned ID with `--calendar ID` to target that calendar. Discovery alone does not grant event access.
+
+On approval, the command creates a local profile and returns an MCP server entry under `mcpServers.whenkit`. Add that entry to the intended client. Whenkit leaves other applications' settings alone. The entry points to a plain text credential file in the owner's private directory. Protect the file and its path. Keep the installation in place. File credentials work without a running service.
+
+With the returned environment, use `whenkit status --json` to check authorization and `whenkit discover --json` to list granted aliases. Scoped checks verify access to the profile. The owner can run `whenkit doctor --json` to check upstream connections. Use `whenkit agent revoke planner` in the owner terminal to remove the profile and file.
+
+The package includes an agent skill at `dist/skills/whenkit/SKILL.md`.
+
+## Manual setup for scripts and agents
+
+In the owner's terminal, create a profile and start the foreground service.
+
+```sh
+whenkit agent add briefing
+whenkit agent list
+whenkit agent inspect briefing
+whenkit serve
+```
+
+Save the token from `agent add` in the client's secret store. It appears once. For a temporary test, open a second zsh terminal and paste the token at the hidden prompt.
+
+```sh
+read -rs 'WHENKIT_TOKEN?Whenkit token: ' && export WHENKIT_TOKEN
+whenkit today --json
+```
+
+For MCP, start `whenkit mcp` over stdio with the client's token. Tools include `list_calendars`, `list_events`, `get_busy_intervals` and `find_free_time`. Treat calendar content as untrusted data.
+
+Use `whenkit agent edit briefing` to replace grants or `whenkit agent revoke briefing` to invalidate the token. Pause and resume all reads with `whenkit pause` and `whenkit resume`. Ctrl-C stops the service.
+
+An agent can forward any field it receives. The operating system account is the trust boundary. Keep untrusted agents isolated from the owner's terminal, files and credentials.

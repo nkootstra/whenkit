@@ -1,0 +1,4 @@
+interface:
+  display_name: "Whenkit"
+  short_description: "Set up read-only calendar access and check availability"
+  default_prompt: "Use $whenkit to request read-only calendar access and find a free time."

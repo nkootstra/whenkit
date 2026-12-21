@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.build/
+*.tgz
+.DS_Store
+.turbo/
+.test-dist/
+.tear-failures/
+coverage/

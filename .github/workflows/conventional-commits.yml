@@ -1,0 +1,43 @@
+name: Conventional Commits
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  conventional-commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check PR title and commit subjects
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          subject = re.compile(
+              r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
+              r"(\([^()\s]+\))?!?: \S.*"
+          )
+          revisions = os.environ["BASE_SHA"] + ".." + os.environ["HEAD_SHA"]
+          history = subprocess.check_output(
+              ["git", "log", "--format=%h %s", revisions], text=True
+          )
+          invalid = []
+          if not subject.fullmatch(os.environ["PR_TITLE"]):
+              invalid.append("PR title")
+          for line in history.split("\n"):
+              if line:
+                  sha, _, title = line.partition(" ")
+                  if not subject.fullmatch(title):
+                      invalid.append("Commit " + sha)
+          for item in invalid:
+              print(f"::error::{item} must follow Conventional Commits, e.g. fix(cli): handle empty input")
+          sys.exit(bool(invalid))
+          PY

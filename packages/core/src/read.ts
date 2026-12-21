@@ -1,0 +1,153 @@
+import { EventDetails } from "./details.js"
+import { Clock, Context, Effect, Schema } from "effect"
+import { Temporal } from "@js-temporal/polyfill"
+import { project } from "./schedule.js"
+
+export const Grant = Schema.Struct({
+  id: Schema.NonEmptyString,
+  ref: Schema.NonEmptyString,
+  alias: Schema.NonEmptyString,
+  access: Schema.Literals(["busy", "agenda"]),
+  locations: Schema.Boolean,
+  details: Schema.optionalKey(Schema.Boolean),
+})
+export interface Grant extends Schema.Schema.Type<typeof Grant> {}
+
+export interface Calendar {
+  readonly ref: string
+  readonly account?: string
+  readonly name: string
+}
+
+export interface Selection {
+  readonly id: string
+  readonly ref: string
+  readonly agenda: boolean
+  readonly locations: boolean
+  readonly details?: boolean
+}
+
+export interface Window {
+  readonly from: number
+  readonly to: number
+  readonly tz: string
+}
+
+const Coordinates = Schema.Struct({
+  latitude: Schema.Number.check(Schema.isBetween({ minimum: -90, maximum: 90 })),
+  longitude: Schema.Number.check(Schema.isBetween({ minimum: -180, maximum: 180 })),
+})
+export const Occurrence = Schema.Struct({
+  start: Schema.Int,
+  end: Schema.Int,
+  blocksTime: Schema.Boolean,
+  title: Schema.optional(Schema.String),
+  location: Schema.optional(Schema.String),
+  coordinates: Schema.optional(Coordinates),
+  details: Schema.optionalKey(EventDetails),
+  startDate: Schema.optional(Schema.String),
+  endDate: Schema.optional(Schema.String),
+})
+export interface Occurrence extends Schema.Schema.Type<typeof Occurrence> {}
+
+export const CalendarResult = Schema.Struct({
+  calendarId: Schema.NonEmptyString,
+  occurrences: Schema.Array(Occurrence),
+})
+export interface CalendarResult extends Schema.Schema.Type<typeof CalendarResult> {}
+
+const completeResults = Schema.is(Schema.Array(CalendarResult))
+export function hasCoverage(
+  results: unknown,
+  selections: readonly Selection[],
+): results is readonly CalendarResult[] {
+  if (!completeResults(results) || results.length !== selections.length) return false
+  const expected = new Set(selections.map((s) => s.id))
+  return results.every((r) => expected.delete(r.calendarId))
+}
+const validGrants = Schema.is(Schema.Array(Grant))
+
+export class ReadError extends Schema.TaggedError<ReadError>()("ReadError", {
+  code: Schema.Literals(["invalid_request", "forbidden", "coverage_incomplete", "too_large"]),
+}) {}
+
+export class CalendarReader extends Context.Service<
+  CalendarReader,
+  {
+    readonly inventory: Effect.Effect<readonly Calendar[], ReadError>
+    readonly query: (
+      window: Window,
+      selections: readonly Selection[],
+    ) => Effect.Effect<readonly CalendarResult[], ReadError>
+  }
+>()("@whenkit/core/CalendarReader") {}
+
+const Route = Schema.Literals(["events", "busy", "free"])
+export type Route = Schema.Schema.Type<typeof Route>
+const Query = Schema.Struct({
+  route: Route,
+  from: Schema.Int,
+  to: Schema.Int,
+  tz: Schema.NonEmptyString,
+  calendars: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  durationMinutes: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+})
+export interface Query extends Schema.Schema.Type<typeof Query> {}
+const validQuery = Schema.is(Query)
+
+// A 31-day window can include an extra hour when daylight saving time ends.
+const maxWindowMs = (31 * 24 + 1) * 3600000
+
+export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[], query: Query) {
+  const invalid = new ReadError({ code: "invalid_request" })
+  if (!validQuery(query)) return yield* invalid
+  const { from, to, tz, calendars, durationMinutes, route } = query
+  if (
+    to <= from ||
+    to - from > maxWindowMs ||
+    (route === "free") !== (durationMinutes !== undefined) ||
+    (calendars && (!calendars.length || new Set(calendars).size !== calendars.length))
+  ) {
+    return yield* invalid
+  }
+  yield* Effect.try({
+    try: () => {
+      if (!tz || /^[+-]/.test(tz)) throw invalid
+      Temporal.Instant.fromEpochMilliseconds(from).toZonedDateTimeISO(tz)
+      Temporal.Instant.fromEpochMilliseconds(to).toZonedDateTimeISO(tz)
+    },
+    catch: () => invalid,
+  })
+  if (!validGrants(grants) || new Set(grants.map((g) => g.id)).size !== grants.length) {
+    return yield* new ReadError({ code: "coverage_incomplete" })
+  }
+  const selected = grants.filter((g) => !calendars || calendars.includes(g.id))
+  if (!selected.length || (calendars && selected.length !== calendars.length)) {
+    return yield* new ReadError({ code: "forbidden" })
+  }
+  const reader = yield* CalendarReader
+  const selections = selected.map(({ id, ref, access, locations, details }) => {
+    const agenda = route === "events" && access === "agenda"
+    return {
+      id,
+      ref,
+      agenda,
+      locations: agenda && locations,
+      ...(agenda && locations && details ? { details: true } : {}),
+    }
+  })
+  const results = yield* reader.query({ from, to, tz }, selections)
+  if (!hasCoverage(results, selections)) {
+    return yield* new ReadError({ code: "coverage_incomplete" })
+  }
+  if (results.reduce((total, r) => total + r.occurrences.length, 0) > 1000)
+    return yield* new ReadError({ code: "too_large" })
+  const records = results.flatMap((r) =>
+    r.occurrences.map((event) => ({ ...event, calendarId: r.calendarId })),
+  )
+  const now = yield* Clock.currentTimeMillis
+  return yield* Effect.try({
+    try: () => project(query, selected, records, now),
+    catch: () => new ReadError({ code: "coverage_incomplete" }),
+  })
+})

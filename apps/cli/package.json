@@ -1,0 +1,40 @@
+{
+  "name": "whenkit",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "bin": {
+    "whenkit": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/Whenkit.app",
+    "dist/worker.js",
+    "dist/skills/whenkit"
+  ],
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/cli.ts src/run.ts ../../packages/ical/dist/worker.js --bundle --platform=node --format=esm --target=node22 --outdir=dist --entry-names=[name] --external:ical.js --external:ipaddr.js --external:effect --external:@effect/platform-node-shared --external:zod --external:@js-temporal/polyfill --external:@modelcontextprotocol/sdk && mkdir -p dist/skills && cp -R ../../skills/whenkit dist/skills/",
+    "test": "tsc --outDir .test-dist --declaration false && node --test test/*.test.js",
+    "package:mac": "bash ../../packages/eventkit/native/build.sh",
+    "test:package": "bash test/package.sh"
+  },
+  "dependencies": {
+    "@effect/platform-node-shared": "4.2.1",
+    "@js-temporal/polyfill": "0.5.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "effect": "4.2.1",
+    "ical.js": "2.2.1",
+    "ipaddr.js": "2.5.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@whenkit/core": "*",
+    "@whenkit/eventkit": "*",
+    "@whenkit/ical": "*",
+    "esbuild": "0.28.2"
+  },
+  "description": "Find free time across iCalendar subscriptions and Apple Calendar."
+}

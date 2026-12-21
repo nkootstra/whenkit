@@ -1,0 +1,9 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["tsconfig.base.json", "skills/whenkit/**"],
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/*.js", "dist/*.d.ts", "dist/skills/**"] },
+    "test": { "dependsOn": ["build"], "cache": false },
+    "package:mac": { "dependsOn": ["build"], "cache": false, "passThroughEnv": ["WHENKIT_SIGN_IDENTITY"] }
+  }
+}

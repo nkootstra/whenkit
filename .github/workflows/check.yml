@@ -1,0 +1,43 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm test -- --filter=@whenkit/core --filter=@whenkit/ical
+      - run: npm test -w whenkit
+
+  mac:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        node: ["22.23.4", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Report coverage
+        if: matrix.node == '24'
+        run: |
+          npm run coverage
+          {
+            cat coverage/typescript/coverage-summary.md
+            echo
+            echo '## Whenkit Swift'
+            echo '~~~text'
+            cat coverage/swift.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

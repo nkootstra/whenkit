@@ -1,0 +1,64 @@
+# Calendar reads
+
+## Where policy lives
+
+Interactive personal reads and the local service share the same profile reader. A personal read requires a terminal on all three streams and neither WHENKIT_TOKEN nor WHENKIT_TOKEN_FILE. It opens the configured providers for one command and checks the grant revision again before returning data. Setup preserves older profile digests. New personal profiles do not expose a token.
+
+The HTTP handler authenticates token clients, including MCP and scripted CLI reads, and loads their grants. The core validates the entire selection before invoking the reader. Each selection tells the reader exactly which fields to return. Busy and Free request times only. Event reads require an Agenda grant for titles. Travel adds locations. Details also requires an explicit `details: true` on that calendar. An absent flag never grants access.
+
+The native reader and subscription worker include participant fields, URLs and notes only for Details. The core projects a fixed set of fields and identifies HTTPS meeting links. The CLI, HTTP and MCP expose the same nested `details` object. The owner and each client have independent grants.
+
+The core checks coverage and projects an allowlist of public fields. The handler validates the response and checks the grant revision again before sending data. If a grant changes during a read, the client must retry. No event cache is used.
+
+## Adding a provider
+
+Implement the `CalendarReader` Effect service in a separate package. Provide its Layer at the application entry point. The core has no dependency on Apple, Node, transports or the local configuration file.
+
+1. Inventory returns a stable opaque reference, an optional account label and a calendar name. Only the owner sees these values. The client receives a random selection ID and the approved alias.
+2. Resolve references exactly. Never match by display name. Fail with `coverage_incomplete` if a reference disappears or authorization fails. The owner can relink with `agent edit`.
+3. Query a half-open interval in epoch milliseconds. Resolve recurrence, moved exceptions, cancellations and declined invitations in the provider. Mark free events and zero-duration occurrences as nonblocking. Include exclusive end dates for all-day Agenda entries.
+4. Return one result per selected ID. Return an explicit empty occurrence list for a calendar with no events. Fail on partial reads. A missing result can never indicate free time.
+5. Test the provider with the same cases as the core. Keep credentials, pagination and source-specific metadata in the provider.
+
+## Connections and coverage
+
+A connection selects one instance of a provider. The CLI supplies the configured layers to `combine`. The core wraps each private calendar reference with the provider and connection ID. Two subscriptions can have the same local reference. Each client still sees only its approved alias and selection ID.
+
+The reader groups authorized selections by connection and checks each result against that group. Only selected connections receive queries. If one fails, the whole query fails. No partial result can indicate free time. Owner setup needs the inventory of all connections. Use `doctor` to check them individually. Restart the service after changes to connections. Profile edits apply on the next request.
+
+Version 1 grants refer to the Apple connection. Loading them preserves the client IDs, aliases, digests and pause state. The next owner change saves version 2. Each subscription has its own random ID. The URL lives in a separate owner-only `<id>.url` file. Disconnecting deletes that file.
+
+## Subscription limits
+
+Each selected feed gets a new HTTPS request with cache revalidation. There is no fallback to cached events. The transport checks DNS results and connects to one checked public address. It rejects redirects, IP literals and responses over 2 MiB. Fetch and expansion have an eight-second budget per subscription. Up to four run at a time. A worker expands up to 50,000 recurrence steps. A read can return up to 1,000 occurrences.
+
+Use a UTF-8 iCalendar 2.0 feed with VEVENT entries. Floating times and all-day dates use the time zone saved at setup. A requested display zone does not change those instants. The reader handles cancellations, moved occurrences and transparent events. It rejects range exceptions, period-valued recurrence dates and free/busy or task feeds. It cannot infer an attendee's identity or detect events omitted by a publisher. A successful response describes the supplied snapshot. It does not certify upstream synchronization.
+
+## Local transport and access
+
+Clients using WHENKIT_TOKEN send HTTP over an owner-only Unix socket. A process occupying the TCP port cannot collect their bearer tokens. Other local clients can use `http://127.0.0.1:47831`. Only send credentials when the owner has started the service. Never expose the port to the network. All routes require a bearer token. No route changes grants or calendar data.
+
+| GET route | Result |
+| --- | --- |
+| /v1/calendars | Granted IDs, aliases, access and location flags |
+| /v1/events | Agenda entries and merged busy-only intervals |
+| /v1/busy | Union of blocking intervals |
+| /v1/free | Maximal gaps at least durationMinutes long |
+
+Time routes require RFC 3339 from and to values with offsets. Supply an optional IANA tz and comma-separated calendars. Free also requires a positive integer durationMinutes. Use windows of at most 31 days plus one hour. Split requests after a 422 response. Treat a 503 response as unknown availability.
+
+Setup writes versioned grants and token digests to `~/.whenkit/grants.json`. The file is owner-only. Plain tokens are displayed once. The service accepts at most 60 requests per credential per minute. Pausing persists across restarts. A pause prevents delivery of outstanding results. It does not interrupt a synchronous EventKit query already in progress.
+
+The signed app owns Calendar permission. Launch Services starts the reader. The reader connects to a temporary owner-only socket and checks the peer user ID. One request runs at a time. The reader resets its store between queries. A timeout or malformed response fails the query. The next request can start a new reader.
+
+Effect limits the bridge to one active exchange and 32 requests including queued work. A disconnected HTTP client or cancelled MCP call interrupts the read. Queued work releases its place. An active exchange closes its socket so a late reply cannot reach another client. Swift can finish an EventKit operation already in progress.
+
+The operating system account is the trust boundary. A process with unrestricted access as that user can access local configuration and invoke the companion. For mutually untrusted agents, isolate execution and expose only a scoped client. Do not mount the owner's home directory in an agent sandbox.
+
+## Agent enrollment
+
+Native approval runs in the signed companion. Discovery shares one calendar label and a reference digest after approval. An access request binds the selected calendar to a new profile, alias and access level. A request can select the calendar inside the approval window without giving the caller an inventory. Declined requests, an invalid selection and changes to the configuration revision prevent issuance.
+
+A local MCP profile uses a random file name and a random credential. Only the digest and file ID enter the profile. Each tool call checks the file path against that profile, verifies ownership and permissions, checks the digest and reads through the shared profile reader. HTTP rejects these file credentials. Revocation removes the grant before deleting its file. Legacy bearer tokens still require the local service.
+
+Neither terminal detection nor file modes isolate processes running as the same user. The profile name is a caller-supplied label. Only connect trusted local clients this way. For untrusted tools, isolate the processes and expose only a scoped interface.

@@ -1,0 +1,56 @@
+import childProcess from "node:child_process"
+import { syncBuiltinESMExports } from "node:module"
+import { connect } from "node:net"
+import { createInterface } from "node:readline"
+import test from "node:test"
+import assert from "node:assert/strict"
+import { CalendarReader } from "@whenkit/core"
+import { Effect, ManagedRuntime } from "effect"
+test("the adapter enforces grants and revocation on an open reader connection", async (t) => {
+  const key = { source: "work", calendar: "c" }
+  const meeting = { start: 0, end: 1000, blocksTime: true }
+  let response = { status: "ok", calendars: [{ name: "Office", account: "Work", key }] }
+  const requests = []
+  const peers = []
+  const original = childProcess.execFile
+  childProcess.execFile = (command, args, ...rest) => {
+    if (command === "/usr/bin/open") {
+      const peer = connect(args.at(-1))
+      peers.push(peer)
+      createInterface({ input: peer }).on("line", (line) => {
+        const request = JSON.parse(line)
+        requests.push(request)
+        peer.write(JSON.stringify({ v: 1, id: request.id, ...response }) + "\n")
+      })
+    }
+    rest.at(-1)(null, "")
+  }
+  syncBuiltinESMExports()
+  const { eventKit } = await import("@whenkit/eventkit")
+  const runtime = ManagedRuntime.make(eventKit("/test/Whenkit.app"))
+  t.after(async () => {
+    for (const peer of peers) peer.destroy()
+    childProcess.execFile = original
+    syncBuiltinESMExports()
+    await runtime.dispose()
+  })
+  const reader = await runtime.runPromise(CalendarReader)
+  const [calendar] = await runtime.runPromise(reader.inventory)
+  const selection = { id: "a", ref: calendar.ref, agenda: false, locations: false }
+  const query = reader.query({ from: 0, to: 2000, tz: "UTC" }, [selection])
+  const batch = (event) => ({ status: "ok", results: [{ calendarId: "a", occurrences: [event] }] })
+  response = batch(meeting)
+  assert.deepEqual(await runtime.runPromise(query), response.results)
+  assert.deepEqual(requests[1].selections, [{ id: "a", key, agenda: false, locations: false }])
+  for (const invalid of [
+    batch({ ...meeting, details: { notes: "Private" } }),
+    batch({ ...meeting, title: "Private" }),
+    batch({ ...meeting, location: "Office" }),
+    { status: "denied" },
+    { status: "incomplete" },
+  ]) {
+    response = invalid
+    assert.equal((await runtime.runPromise(Effect.flip(query))).code, "coverage_incomplete")
+  }
+  assert.equal(peers.length, 1)
+})

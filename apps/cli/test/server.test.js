@@ -1,0 +1,163 @@
+import { coverage } from "./coverage.js"
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { once } from "node:events"
+import { randomBytes } from "node:crypto"
+import { Effect } from "effect"
+import { localServer, handler } from "../.test-dist/server.js"
+import { digest } from "../.test-dist/grants.js"
+import { argumentsFor, fetchLocal } from "../.test-dist/client.js"
+import { Temporal } from "@js-temporal/polyfill"
+
+const token = randomBytes(32).toString("base64url")
+const headers = { authorization: "Bearer " + token }
+const window = "?from=2026-12-22T09:00:00Z&to=2026-12-22T12:00:00Z"
+const grant = { id: "cal_a", ref: "private-id", alias: "Work", access: "agenda", locations: true }
+const profile = { digest: digest(token), label: "private-label", grants: [grant] }
+
+async function start(t, query = () => Effect.succeed([{ calendarId: grant.id, occurrences: [] }])) {
+  const config = { paused: false, revision: 1, profiles: [profile], tz: "Europe/Amsterdam" }
+  const service = localServer(
+    handler({ inventory: Effect.succeed([]), query }, () => ({ ...config })),
+  )
+  service.listen(0, "127.0.0.1")
+  await once(service, "listening")
+  t.after(() => service.close())
+  const get = (path, options = {}) =>
+    fetch("http://127.0.0.1:" + service.address().port + "/v1/" + path, { headers, ...options })
+  return { config, get }
+}
+
+test("HTTP rejects unexpected clients, methods and filters before a read", async (t) => {
+  let queries = 0
+  const { get } = await start(t, () => {
+    queries++
+    return Effect.succeed([])
+  })
+  for (const [path, status, options] of [
+    ["calendars", 401, { headers: {} }],
+    ["calendars", 405, { method: "POST" }],
+    ["calendars", 400, { headers: { ...headers, origin: "https://example.org" } }],
+    ["calendars?token=hidden", 400],
+    ["busy" + window + "&calendars=cal_a,unknown", 403],
+    ["free" + window + "&durationMinutes=0", 400],
+    ["busy" + window + "&tz=UTC&tz=UTC", 400],
+    ["events" + window + "&calendars=", 400],
+  ])
+    assert.equal((await get(path, options)).status, status)
+  assert.equal(queries, 0)
+  const response = await get("calendars")
+  assert.equal(response.headers.get("cache-control"), "no-store")
+  assert.deepEqual(await response.json(), {
+    calendars: [{ id: "cal_a", alias: "Work", access: "agenda", locations: true }],
+  })
+})
+
+test("revocation during a query discards its reply", async (t) => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const { config, get } = await start(t, () =>
+    Effect.promise(async () => {
+      started.resolve()
+      await finish.promise
+      return [
+        {
+          calendarId: grant.id,
+          occurrences: [
+            {
+              start: Date.parse("2026-12-22T10:00Z"),
+              end: Date.parse("2026-12-22T11:00Z"),
+              blocksTime: true,
+              title: "SECRET",
+            },
+          ],
+        },
+      ]
+    }),
+  )
+  const pending = get("events" + window)
+  await started.promise
+  config.revision++
+  config.profiles = []
+  finish.resolve()
+  const response = await pending
+  assert.equal(response.status, 503)
+  assert.doesNotMatch(await response.text(), /SECRET/)
+  assert.equal((await get("events" + window)).status, 401)
+})
+
+test("local day windows follow the Amsterdam clock", () => {
+  for (const [date, hours] of [
+    ["2027-03-28", 23],
+    ["2027-10-31", 25],
+  ]) {
+    const { query } = argumentsFor(
+      ["today", "--tz", "Europe/Amsterdam"],
+      Temporal.Instant.from(date + "T10:00Z"),
+    )
+    assert.equal(Date.parse(query.get("to")) - Date.parse(query.get("from")), hours * 3600000)
+  }
+  assert.throws(() => argumentsFor(["free", "--duration", "0m"]))
+})
+
+test("service refuses reads when paused and throttles per token", async (t) => {
+  const { config, get } = await start(t)
+  config.paused = true
+  assert.equal((await get("calendars")).status, 503)
+  config.paused = false
+  for (let i = 0; i < 60; i++) assert.equal((await get("calendars")).status, 200)
+  const limited = await get("calendars")
+  assert.equal(limited.status, 429)
+  assert.ok(limited.headers.has("retry-after"))
+})
+
+test("the built-in client never sends its token to a process occupying the TCP port", async () => {
+  const { spawnSync } = await import("node:child_process")
+  const { mkdtempSync, rmdirSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const home = mkdtempSync(join(tmpdir(), "whenkit-"))
+  try {
+    const run = spawnSync(process.execPath, ["dist/cli.js", "today"], {
+      env: { ...coverage, HOME: home, WHENKIT_TOKEN: token },
+      encoding: "utf8",
+    })
+    assert.equal(run.status, 4)
+    assert.equal(run.stdout, "")
+    assert.doesNotMatch(run.stderr, new RegExp(token))
+  } finally {
+    rmdirSync(home)
+  }
+})
+
+test("disconnect interrupts the in-flight provider read", async (t) => {
+  const started = Promise.withResolvers()
+  const stopped = Promise.withResolvers()
+  const { get } = await start(t, () =>
+    Effect.promise(
+      (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              stopped.resolve()
+              resolve([])
+            },
+            { once: true },
+          )
+          started.resolve()
+        }),
+    ),
+  )
+  const controller = new AbortController()
+  const pending = get("busy" + window, { signal: controller.signal })
+  await started.promise
+  controller.abort()
+  await assert.rejects(pending, { name: "AbortError" })
+  await Promise.race([
+    stopped.promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(Error("Provider still running")), 1500).unref(),
+    ),
+  ])
+})

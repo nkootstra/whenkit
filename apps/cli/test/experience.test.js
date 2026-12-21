@@ -1,0 +1,150 @@
+import { coverage } from "./coverage.js"
+import test from "node:test"
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs"
+import { join } from "node:path"
+let HOME
+test.beforeEach(() => {
+  HOME = mkdtempSync("/tmp/wk-cli-")
+})
+const run = (...args) =>
+  spawnSync(process.execPath, ["dist/cli.js", ...args], {
+    env: { ...coverage, HOME },
+    encoding: "utf8",
+    timeout: 5000,
+  })
+test.afterEach(() => rmSync(HOME, { recursive: true }))
+test("offline help takes precedence over prompts and validation", () => {
+  for (const args of [
+    ["--help"],
+    ["-h"],
+    ["setup", "--help"],
+    ["connect", "ical", "--help"],
+    ["free", "-h"],
+    ["help", "agent", "revoke"],
+  ]) {
+    const result = run(...args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /whenkit /)
+    assert.equal(result.stderr, "")
+  }
+  assert.equal(run("--version").stdout.trim(), "0.1.0")
+  assert.match(JSON.parse(run("free", "--help", "--json").stdout).usage, /--duration/)
+  assert.deepEqual(readdirSync(HOME), [])
+})
+test("errors lead to recovery and leave machine stdout empty", () => {
+  const r = run("free", "--json")
+  assert.equal(r.status, 2)
+  assert.equal(r.stdout, "")
+  assert.equal(JSON.parse(r.stderr).error.code, "missing_duration")
+  assert.match(run("todai").stderr, /whenkit today/)
+  assert.match(run("busy", "--between", "17:00-09:00").stderr, /09:00-17:00/)
+  assert.match(run("connections").stdout, /whenkit setup/)
+  assert.match(run("today").stderr, /WHENKIT_TOKEN/)
+})
+function writeProfiles() {
+  const dir = join(HOME, ".whenkit")
+  mkdirSync(dir, { mode: 0o700 })
+  const grant = {
+    id: "cal_1",
+    ref: "secretRef",
+    alias: "Office",
+    access: "agenda",
+    locations: true,
+  }
+  const profiles = ["personal", "planning"].map((label, i) => ({
+    label,
+    grants: [grant],
+    digest: String(i).repeat(64),
+  }))
+  writeFileSync(
+    join(dir, "grants.json"),
+    JSON.stringify({ version: 1, revision: 1, paused: false, tz: "UTC", profiles }),
+    { mode: 0o600 },
+  )
+}
+test("profile inspection excludes private references and credentials, scripts cannot inherit personal grants", () => {
+  writeProfiles()
+  const inspect = run("agent", "inspect", "planning", "--json")
+  assert.equal(inspect.status, 0, inspect.stderr)
+  assert.equal(JSON.parse(inspect.stdout).grants[0].alias, "Office")
+  assert.doesNotMatch(inspect.stdout, /secretRef|digest|11111111/)
+  assert.match(run("agent", "list").stdout, /planning/)
+  assert.equal(run("calendars").status, 3)
+  assert.equal(run("agent", "revoke", "planning", "--json").status, 2)
+  assert.match(run("agent", "list").stdout, /planning/)
+})
+test("an explicit token cannot inspect owner metadata", () => {
+  for (const args of [["agent", "inspect", "personal"], ["connections"]]) {
+    const r = spawnSync(process.execPath, ["dist/cli.js", ...args, "--json"], {
+      encoding: "utf8",
+      env: { ...coverage, HOME, WHENKIT_TOKEN: "invalid" },
+    })
+    assert.equal(r.status, 3)
+    assert.equal(r.stdout, "")
+    assert.equal(JSON.parse(r.stderr).error.code, "owner_only")
+  }
+})
+test("interactive personal reads validate input first and never fall back from an invalid token", () => {
+  writeProfiles()
+  const script = `
+import os,pty,subprocess,sys
+master,slave=pty.openpty()
+try:
+ result=subprocess.run([sys.argv[1],"dist/cli.js",*sys.argv[2:]],stdin=slave,stdout=slave,stderr=slave,timeout=5)
+ print(os.read(master,4096).decode())
+ sys.exit(result.returncode)
+finally:
+ os.close(slave)
+ os.close(master)
+`
+  const tty = (args, env = {}) =>
+    spawnSync("python3", ["-c", script, process.execPath, ...args], {
+      env: { ...coverage, PATH: process.env.PATH, HOME, ...env },
+      encoding: "utf8",
+      timeout: 8000,
+    })
+  const personal = tty(["calendars"])
+  assert.equal(personal.status, 0, personal.stderr)
+  assert.match(personal.stdout, /Office/)
+  const denied = tty(["calendars"], { WHENKIT_TOKEN: "invalid" })
+  assert.equal(denied.status, 3)
+  assert.doesNotMatch(denied.stdout, /Office/)
+  const fresh = mkdtempSync("/tmp/wk-empty-")
+  try {
+    const error = tty(["free", "--json"], { HOME: fresh })
+    assert.equal(error.status, 2)
+    assert.equal(JSON.parse(error.stdout).error.code, "missing_duration")
+  } finally {
+    rmSync(fresh, { recursive: true })
+  }
+})
+
+test("duplicate read options cannot silently replace an earlier value", () => {
+  for (const args of [
+    ["free", "--duration", "1h", "--duration=30m"],
+    ["today", "--calendars", "a", "--calendars", "b"],
+  ]) {
+    const r = run(...args, "--json")
+    assert.equal(r.status, 2)
+    assert.equal(JSON.parse(r.stderr).error.code, "invalid_arguments")
+  }
+})
+
+test("agents can request JSON before the command or after its options", () => {
+  for (const args of [
+    [],
+    ["status"],
+    ["setup", "--dry-run"],
+    ["mcp", "install", "planner", "--dry-run"],
+  ]) {
+    const first = run("--json", ...args)
+    assert.equal(first.status, 0, first.stderr)
+    assert.deepEqual(
+      JSON.parse(first.stdout),
+      JSON.parse(run(...(args.length ? args : ["help"]), "--json").stdout),
+    )
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})

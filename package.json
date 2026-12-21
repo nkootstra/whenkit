@@ -1,0 +1,24 @@
+{
+  "name": "whenkit-workspace",
+  "private": true,
+  "packageManager": "npm@11.19.1",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "package:mac": "turbo run package:mac --filter=whenkit",
+    "test:package": "npm run test:package --workspace=whenkit",
+    "check": "prettier --check \"apps/*/{src,test}/*.{ts,js}\" \"packages/*/{src,test}/*.{ts,js}\" && turbo run test",
+    "coverage": "bash scripts/coverage.sh"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "monocart-coverage-reports": "3.3.2",
+    "prettier": "3.10.3",
+    "turbo": "2.11.17",
+    "typescript": "6.0.3"
+  }
+}

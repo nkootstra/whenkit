@@ -1,0 +1,155 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { Effect } from "effect"
+import { CalendarReader } from "@whenkit/core"
+import { ical, subscriptionUrl } from "../dist/index.js"
+const calendar = (...events) =>
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    ...events.map((e) => "BEGIN:VEVENT\n" + e + "\nEND:VEVENT"),
+    "END:VCALENDAR",
+  ].join("\r\n")
+const meeting =
+  "UID:A\nDTSTART;TZID=Europe/Amsterdam:20260328T090000\nDTEND;TZID=Europe/Amsterdam:20260328T100000\nSUMMARY:Train\nLOCATION:Station\nGEO:52;6\nRRULE:FREQ=DAILY;COUNT=4\nEXDATE;TZID=Europe/Amsterdam:20260329T090000"
+const feed = calendar(
+  meeting,
+  "UID:A\nRECURRENCE-ID;TZID=Europe/Amsterdam:20260330T090000\nSTATUS:CANCELLED",
+  "UID:A\nRECURRENCE-ID;TZID=Europe/Amsterdam:20260331T090000\nDTSTART:20260331T110000Z\nDURATION:PT1H",
+  "UID:B\nDTSTART;VALUE=DATE:20260329\nTRANSP:TRANSPARENT",
+)
+const query = (load, agenda = true, locations = true, details = false) =>
+  CalendarReader.use((r) =>
+    r.query({ from: Date.parse("2026-03-28"), to: Date.parse("2026-04-01"), tz: "UTC" }, [
+      { id: "cal", ref: "feed", agenda, locations, details },
+    ]),
+  ).pipe(Effect.provide(ical({ name: "Shared", zone: "Europe/Amsterdam", load })))
+test("recurrence, exceptions, DST, travel and all-day dates", async () => {
+  const [{ occurrences }] = await Effect.runPromise(query(async () => feed))
+  assert.equal(occurrences.length, 3)
+  const [first, day, moved] = occurrences.toSorted((a, b) => a.start - b.start)
+  assert.equal(first.start, Date.parse("2026-03-28T08:00Z"))
+  assert.equal(first.location, "Station")
+  assert.deepEqual(first.coordinates, { latitude: 52, longitude: 6 })
+  assert.equal(day.end - day.start, 23 * 3600000)
+  assert.equal(day.endDate, "2026-03-30")
+  assert.equal(day.blocksTime, false)
+  assert.equal(moved.start, Date.parse("2026-03-31T11:00Z"))
+})
+test("only requested fields leave the worker", async () => {
+  for (const agenda of [true, false]) {
+    const [{ occurrences }] = await Effect.runPromise(
+      query(async () => calendar(meeting), agenda, false),
+    )
+    assert.equal(occurrences[0].title, agenda ? "Train" : undefined)
+    assert.equal(occurrences[0].location, undefined)
+    assert.equal(occurrences[0].coordinates, undefined)
+  }
+})
+test("a failed refresh never falls back to stale availability", async () => {
+  let n = 0
+  const run = query(async () => {
+    if (n++) throw Error("secret")
+    return calendar()
+  })
+  await Effect.runPromise(run)
+  for (const effect of [
+    run,
+    ...[
+      "invalid",
+      calendar("UID:X"),
+      calendar("UID:X\nDTSTART;TZID=Bad/Zone:20260328T090000"),
+      calendar("UID:X\nDTSTART:20260231T080000Z"),
+      feed.slice(0, -5),
+    ].map((v) => query(async () => v)),
+  ]) {
+    const error = await Effect.runPromise(Effect.flip(effect))
+    assert.equal(error.code, "coverage_incomplete")
+    assert.doesNotMatch(JSON.stringify(error), /secret/)
+  }
+})
+test("webcal upgrades to HTTPS and unsafe endpoints are rejected", () => {
+  assert.equal(subscriptionUrl("webcal://example.com/a").protocol, "https:")
+  for (const value of [
+    "http://example.com",
+    "https://user@example.com",
+    "https://example.com:3000",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://localhost",
+  ])
+    assert.throws(() => subscriptionUrl(value))
+})
+test("ambiguous times and partial calendars cannot produce free time", async () => {
+  for (const value of [
+    calendar("UID:X\nDTSTART:20260328T090000Z\nDTSTART:20260328T140000Z"),
+    calendar("UID:X\nDTSTART:20260328T090000Z\nDTEND:20260328T090000Z\nDURATION:PT1H"),
+    calendar("UID:X\nDTSTART:20260328T090000Z\nDURATION:-PT1H"),
+    calendar().replace("END:VCALENDAR", "BEGIN:VEVENT\nEND:VCALENDAR"),
+    "x".repeat(2 * 1024 * 1024 + 1),
+  ]) {
+    const error = await Effect.runPromise(Effect.flip(query(async () => value)))
+    assert.equal(error.code, "coverage_incomplete")
+  }
+})
+test("a daily meeting remains at the same local hour across daylight saving time", async () => {
+  const value = calendar(meeting.replace("COUNT=4", "COUNT=3").split("\nEXDATE")[0])
+  const [{ occurrences }] = await Effect.runPromise(query(async () => value))
+  assert.deepEqual(
+    occurrences.map((e) => new Date(e.start).getUTCHours()),
+    [8, 7, 7],
+  )
+})
+test("an oversized recurrence fails without a partial result", async () => {
+  const dense = calendar("UID:dense\nDTSTART:20260328T090000Z\nRRULE:FREQ=MINUTELY;COUNT=1002")
+  const error = await Effect.runPromise(Effect.flip(query(async () => dense)))
+  assert.equal(error.code, "too_large")
+})
+
+test("mixed-case cancellation and transparency never create busy time", async () => {
+  const value = calendar(
+    "UID:A\nDTSTART:20260328T090000Z\nDURATION:PT1H\nSTATUS:cancelled",
+    "UID:B\nDTSTART:20260328T110000Z\nDURATION:PT1H\nTRANSP:Transparent\nSUMMARY:Optional",
+  )
+  const [{ occurrences }] = await Effect.runPromise(query(async () => value))
+  assert.deepEqual(
+    occurrences.map(({ title, blocksTime }) => ({ title, blocksTime })),
+    [{ title: "Optional", blocksTime: false }],
+  )
+})
+
+test("only details returns iCalendar people, RSVP, notes and conference metadata", async () => {
+  const load = async () =>
+    calendar(
+      [
+        "UID:C",
+        "DTSTART:20260328T090000Z",
+        "DURATION:PT1H",
+        "ORGANIZER;CN=Alex:mailto:alex@example.org",
+        "ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:sam@example.org",
+        "ATTENDEE;PARTSTAT=TENTATIVE;ROLE=OPT-PARTICIPANT:mailto:t@example.org",
+        "DESCRIPTION:Private notes",
+        "URL:https://example.org/info",
+        "CONFERENCE;VALUE=URI:https://meet.google.com/abc-defg-hij",
+      ].join("\n"),
+    )
+  for (const args of [
+    [false, false, true],
+    [true, true, false],
+    [true, false, true],
+  ]) {
+    const result = await Effect.runPromise(query(load, ...args))
+    assert.doesNotMatch(JSON.stringify(result), /details|example.org|Private|meet.google/)
+  }
+  const [{ occurrences }] = await Effect.runPromise(query(load, true, true, true))
+  assert.deepEqual(occurrences[0].details, {
+    organizer: { name: "Alex", email: "alex@example.org" },
+    attendees: [
+      { name: "Sam", email: "sam@example.org", status: "accepted", role: "required" },
+      { email: "t@example.org", status: "tentative", role: "optional" },
+    ],
+    notes: "Private notes",
+    eventUrl: "https://example.org/info",
+    meetingUrl: "https://meet.google.com/abc-defg-hij",
+  })
+})

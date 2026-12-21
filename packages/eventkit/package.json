@@ -1,0 +1,20 @@
+{
+  "name": "@whenkit/eventkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.js && swift test --package-path native/WhenkitBridge"
+  },
+  "dependencies": {
+    "@whenkit/core": "*",
+    "effect": "4.2.1"
+  }
+}

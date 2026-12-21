@@ -1,0 +1,134 @@
+import AppKit
+import EventKit
+
+struct CalendarKey: Hashable, Codable {
+    let source: String
+    let calendar: String
+}
+
+enum ReadFailure: Error { case incomplete }
+
+func readCounts<T>(_ keys: [CalendarKey], from available: [CalendarKey: T],
+                   count: (T) -> Int) throws -> [Int] {
+    guard keys.count == 2, keys[0] != keys[1],
+          let first = available[keys[0]], let second = available[keys[1]]
+    else { throw ReadFailure.incomplete }
+    return [count(first), count(second)]
+}
+
+extension EKCalendar {
+    var key: CalendarKey {
+        CalendarKey(source: source.sourceIdentifier, calendar: calendarIdentifier)
+    }
+}
+
+struct Reply: Encodable {
+    let v = 1
+    let status: String
+    var counts: [Int]? = nil
+    var index: Int? = nil
+}
+
+func permission() -> String {
+    switch EKEventStore.authorizationStatus(for: .event) {
+    case .fullAccess: return "fullAccess"
+    case .notDetermined: return "notDetermined"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    case .writeOnly: return "writeOnly"
+    default: return "unavailable"
+    }
+}
+
+@main
+struct Whenkit {
+    @MainActor static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "reader" {
+            try? serveReader(path: CommandLine.arguments[2])
+            return
+        }
+        let reply = await execute()
+        FileHandle.standardOutput.write(try JSONEncoder().encode(reply))
+    }
+
+    @MainActor static func execute() async -> Reply {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "consent" {
+            let url = URL(fileURLWithPath: CommandLine.arguments[2])
+            guard let data = try? Data(contentsOf: url),
+                  let request = try? JSONDecoder().decode(Consent.self, from: data)
+            else { return Reply(status: "cancelled") }
+            return request.present()
+        }
+        let mode = CommandLine.arguments.last
+        guard mode == "auth" || mode == "probe" else { return Reply(status: permission()) }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let store = EKEventStore()
+        if mode == "auth" {
+            if ["notDetermined", "writeOnly"].contains(permission()) {
+                let alert = NSAlert()
+                alert.messageText = "Allow Whenkit to read calendars?"
+                alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
+                alert.addButton(withTitle: "Continue")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return Reply(status: "cancelled") }
+                do { _ = try await store.requestFullAccessToEvents() }
+                catch { return Reply(status: "unavailable") }
+            }
+            return Reply(status: permission())
+        }
+        let access = permission()
+        guard access == "fullAccess" else { return Reply(status: access) }
+        let calendars = store.calendars(for: .event)
+        guard calendars.count >= 2 else { return Reply(status: "incomplete") }
+        guard let keys = select(calendars) else { return Reply(status: "cancelled") }
+
+        let clock = Calendar.current
+        guard let start = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: Date())),
+              let end = clock.date(byAdding: .day, value: 1, to: start)
+        else { return Reply(status: "unavailable") }
+
+        var available = [CalendarKey: EKCalendar]()
+        for calendar in store.calendars(for: .event) {
+            guard available.updateValue(calendar, forKey: calendar.key) == nil else {
+                return Reply(status: "incomplete")
+            }
+        }
+        guard permission() == "fullAccess" else { return Reply(status: "denied") }
+        do {
+            let counts = try readCounts(keys, from: available) { calendar in
+                let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+                return store.events(matching: predicate).count
+            }
+            guard keys.allSatisfy({ store.calendar(withIdentifier: $0.calendar)?.key == $0 })
+            else { return Reply(status: "incomplete") }
+            guard permission() == "fullAccess" else { return Reply(status: "denied") }
+            return Reply(status: "fullAccess", counts: counts)
+        } catch { return Reply(status: "incomplete") }
+    }
+
+    @MainActor static func select(_ calendars: [EKCalendar]) -> [CalendarKey]? {
+        let alert = NSAlert()
+        alert.messageText = "Count tomorrow’s events"
+        alert.informativeText = "Choose two different calendars. Only the two counts go to the CLI."
+        let box = NSStackView()
+        box.orientation = .vertical
+        let menus = [NSPopUpButton(), NSPopUpButton()]
+        for menu in menus {
+            menu.addItem(withTitle: "Select a calendar")
+            for (index, calendar) in calendars.enumerated() {
+                menu.addItem(withTitle: "\(index + 1). \(calendar.source.title) — \(calendar.title)")
+            }
+            box.addArrangedSubview(menu)
+            menu.widthAnchor.constraint(equalToConstant: 390).isActive = true
+        }
+        box.frame.size = box.fittingSize
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Count events")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return menus.compactMap { menu in
+            let index = menu.indexOfSelectedItem
+            return index > 0 ? calendars[index - 1].key : nil
+        }
+    }
+}

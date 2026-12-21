@@ -1,0 +1,163 @@
+import EventKit
+import Foundation
+import Testing
+@testable import Whenkit
+
+private final class TestSource: EKSource {
+    override var sourceIdentifier: String { "test" }
+    override var title: String { "Test account" }
+}
+
+// Keep EventKit objects in memory. Never enumerate or save to the system store.
+private final class TestStore: EKEventStore {
+    lazy var work: EKCalendar = {
+        let calendar = EKCalendar(for: .event, eventStore: self)
+        calendar.source = TestSource()
+        calendar.title = "Work"
+        return calendar
+    }()
+    var resets = 0
+    var reads = 0
+    var removed = false
+    var items = [EKEvent]()
+
+    override func reset() { resets += 1 }
+    override func calendars(for entityType: EKEntityType) -> [EKCalendar] { [work] }
+    override func calendar(withIdentifier identifier: String) -> EKCalendar? {
+        removed || work.calendarIdentifier != identifier ? nil : work
+    }
+    override func events(matching predicate: NSPredicate) -> [EKEvent] {
+        reads += 1
+        return items
+    }
+
+    func addMeeting() {
+        let event = EKEvent(eventStore: self)
+        event.calendar = work
+        event.startDate = Date(timeIntervalSince1970: 60)
+        event.endDate = Date(timeIntervalSince1970: 120)
+        event.title = "Review"
+        event.location = "Station"
+        items.append(event)
+    }
+
+    func reply(inventory: Bool = false, agenda: Bool = true, locations: Bool = false, details: Bool = false,
+               access: () -> String = { "fullAccess" }) throws -> NSDictionary {
+        let key = ["source": "test", "calendar": work.calendarIdentifier]
+        let selection: [String: Any] = ["id": "a", "key": key, "agenda": agenda, "locations": locations, "details": details]
+        let frame: [String: Any] = ["v": 1, "id": "r", "op": inventory ? "inventory" : "query",
+                                    "from": 0, "to": 180000, "selections": [selection]]
+        let data = try readerReply(JSONSerialization.data(withJSONObject: frame), store: self, access: access)
+        return try #require(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+    }
+}
+
+@Test func inventoryAndEventGrantsUseTheSameEventKitCalendar() throws {
+    let store = TestStore()
+    store.addMeeting()
+    let inventory = try store.reply(inventory: true)
+    let calendars = try #require(inventory["calendars"] as? [NSDictionary])
+    #expect(calendars == [["name": "Work", "account": "Test account",
+                           "key": ["source": "test", "calendar": store.work.calendarIdentifier]] as NSDictionary])
+    #expect(store.reads == 0)
+    for (agenda, locations) in [(false, false), (true, false), (true, true)] {
+        let response = try store.reply(agenda: agenda, locations: locations)
+        var event: [String: Any] = ["start": 60000, "end": 120000, "blocksTime": true]
+        if agenda { event["title"] = "Review" }
+        if locations { event["location"] = "Station" }
+        let expected: NSDictionary = ["v": 1, "id": "r", "status": "ok",
+                                      "results": [["calendarId": "a", "occurrences": [event]]]]
+        #expect(response == expected)
+    }
+}
+
+@Test func revokedPermissionDiscardsEventsAndRejectsTheNextRead() throws {
+    let store = TestStore()
+    store.addMeeting()
+    let denied: NSDictionary = ["v": 1, "id": "r", "status": "denied"]
+    for _ in 0..<2 {
+        let reply = try store.reply(locations: true) { store.reads == 0 ? "fullAccess" : "denied" }
+        #expect(reply == denied)
+    }
+    #expect(store.reads == 1)
+    #expect(store.resets == 1)
+}
+
+@Test func nonReadingPermissionsNeverEnumerateCalendars() throws {
+    let store = TestStore()
+    for status in ["notDetermined", "restricted", "writeOnly", "denied", "unavailable"] {
+        let response = try store.reply(inventory: true) { status }
+        #expect(response == ["v": 1, "id": "r", "status": "denied"] as NSDictionary)
+    }
+    #expect(store.resets == 0)
+}
+
+@Test func disappearanceAfterFetchingDoesNotReturnPartialResults() throws {
+    let store = TestStore()
+    store.addMeeting()
+    store.removed = true
+    let response = try store.reply()
+    #expect(store.reads == 1)
+    #expect(response == ["v": 1, "id": "r", "status": "incomplete"] as NSDictionary)
+}
+
+@Test func allDayEventsHaveAnExclusiveEndForAgendaAndBusyReads() throws {
+    let store = TestStore()
+    store.addMeeting()
+    let event = try #require(store.items.first)
+    let calendar = Calendar(identifier: .gregorian)
+    event.isAllDay = true
+    event.startDate = calendar.startOfDay(for: Date(timeIntervalSince1970: 0))
+    for days in [1, 2] {
+        let midnight = try #require(calendar.date(byAdding: .day, value: days, to: event.startDate))
+        event.endDate = midnight.addingTimeInterval(-1)
+        for agenda in [false, true] {
+            let response = try store.reply(agenda: agenda)
+            let groups = try #require(response["results"] as? [NSDictionary])
+            let items = try #require(groups.first?["occurrences"] as? [NSDictionary])
+            let item = try #require(items.first)
+            #expect(item["end"] as? Int64 == Int64(midnight.timeIntervalSince1970 * 1000))
+            if agenda {
+                let startDate = try #require(item["startDate"] as? String)
+                let endDate = try #require(item["endDate"] as? String)
+                #expect(startDate < endDate)
+            } else {
+                #expect(item["endDate"] == nil)
+            }
+        }
+    }
+}
+
+@Test func privateMetadataRequiresExplicitDetailsAccess() throws {
+    let store = TestStore()
+    store.addMeeting()
+    let event = try #require(store.items.first)
+    event.notes = "Private agenda"
+    event.url = URL(string: "https://meet.google.com/abc-defg-hij")
+    for (agenda, locations, details) in [(false, false, true), (true, false, true), (true, true, false), (true, true, true)] {
+        let response = try store.reply(agenda: agenda, locations: locations, details: details)
+        let groups = try #require(response["results"] as? [NSDictionary])
+        let items = try #require(groups.first?["occurrences"] as? [NSDictionary])
+        let metadata = items.first?["details"] as? NSDictionary
+        if agenda && locations && details {
+            #expect(metadata?["notes"] as? String == event.notes)
+            #expect(metadata?["eventUrl"] as? String == event.url?.absoluteString)
+        } else {
+            #expect(metadata == nil)
+        }
+    }
+}
+
+@Test func participantProjectionUsesOnlyMailAddressesAndPreservesRSVP() throws {
+    let guest = Participant(name: "Sam", address: try #require(URL(string: "mailto:sam@example.org")),
+                            status: .accepted, role: .optional, isCurrentUser: false)
+    #expect(guest.email == "sam@example.org")
+    #expect(guest.status == "accepted")
+    #expect(guest.role == "optional")
+    let owner = Participant(name: nil, address: try #require(URL(string: "urn:uuid:private")),
+                            status: .tentative, role: .required, isCurrentUser: true)
+    #expect(owner.email == nil)
+    #expect(owner.isCurrentUser)
+    #expect(owner.status == "tentative")
+    #expect(owner.role == "required")
+}

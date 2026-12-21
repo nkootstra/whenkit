@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
+version=$(node -p "require('./package.json').version")
 prefix=$(mktemp -d)
 archive=$(npm pack --silent --ignore-scripts --pack-destination "$prefix")
 cd "$prefix"
@@ -8,6 +9,11 @@ npm install --global --prefix "$prefix" --ignore-scripts --no-audit --no-fund ".
 app="$prefix/lib/node_modules/whenkit/dist/Whenkit.app"
 codesign --verify --strict "$app"
 test -x "$app/Contents/MacOS/Whenkit"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+if [[ ${WHENKIT_RELEASE:-} == 1 ]]; then
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=4 "$app"
+fi
 icon=$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")
 iconutil -c iconset "$app/Contents/Resources/$icon" -o "$prefix/Whenkit.iconset"
 for size in 16 32 128 256 512; do
@@ -15,11 +21,12 @@ for size in 16 32 128 256 512; do
   test -s "$prefix/Whenkit.iconset/icon_${size}x${size}@2x.png"
 done
 export HOME="$prefix"
+test "$(./bin/whenkit --version)" = "$version"
 test -s "$prefix/lib/node_modules/whenkit/dist/worker.js"
 test -s "$prefix/lib/node_modules/whenkit/dist/skills/whenkit/SKILL.md"
 ./bin/whenkit mcp install planner --dry-run --json | grep -q '"outcome":"preview"'
 test ! -e "$HOME/.whenkit"
-for attempt in {1..10}; do
+for _ in {1..10}; do
   status=0
   output=$(./bin/whenkit doctor 2>&1) || status=$?
   echo "$output"

@@ -1,3 +1,4 @@
+import { version } from "./help.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
@@ -12,7 +13,7 @@ const window = {
 }
 
 export async function mcp(fetch: typeof fetchLocal = fetchLocal) {
-  const server = new McpServer({ name: "whenkit", version: "0.1.0" })
+  const server = new McpServer({ name: "whenkit", version })
   function tool(name: string, route: Endpoint, description: string, fields: z.ZodRawShape) {
     server.registerTool(
       name,

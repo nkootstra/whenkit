@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" }
 import { coverage } from "./coverage.js"
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -29,7 +30,7 @@ test("offline help takes precedence over prompts and validation", () => {
     assert.match(result.stdout, /whenkit /)
     assert.equal(result.stderr, "")
   }
-  assert.equal(run("--version").stdout.trim(), "0.1.0")
+  assert.equal(run("--version").stdout.trim(), pkg.version)
   assert.match(JSON.parse(run("free", "--help", "--json").stdout).usage, /--duration/)
   assert.deepEqual(readdirSync(HOME), [])
 })

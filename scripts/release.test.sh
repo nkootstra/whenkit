@@ -56,4 +56,30 @@ reject publish
 echo approved > "dist/release/$archive"
 bash "$root/scripts/publish-release.sh"
 test "$(grep -c '^published$' "$GITHUB_OUTPUT")" = 1
+
+# A fresh runner has no Developer ID identity in its login keychain.
+cat > bin/security <<'SH'
+#!/bin/bash
+case "$1" in
+  create-keychain) echo "${!#}" > signing-keychain ;;
+  list-keychains)
+    if [[ "$*" == *" -s "* ]]; then
+      printf '%s\n' "${@:5}" > search-list
+    else
+      echo '    "/existing/user login.keychain-db"'
+    fi ;;
+  find-identity)
+    echo '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Developer ID Application: Test (WQ8V5KRNUG)"' ;;
+esac
+SH
+cat > bin/codesign <<'SH'
+#!/bin/bash
+set -eu
+grep -Fxq "$(cat signing-keychain)" search-list || { echo "No identity found" >&2; exit 1; }
+grep -Fxq "/existing/user login.keychain-db" search-list
+SH
+# The macOS base64 decoder uses -D.
+printf '#!/bin/bash\ncat\n' > bin/base64
+chmod +x bin/security bin/codesign bin/base64
+DEVELOPER_ID_P12=test DEVELOPER_ID_PASSWORD=test bash "$root/scripts/sign-release.sh"
 echo "Release checks passed."

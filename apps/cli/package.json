@@ -2,6 +2,11 @@
   "name": "whenkit",
   "version": "0.1.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nkootstra/whenkit.git",
+    "directory": "apps/cli"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.23.4"

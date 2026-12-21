@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" }
 import { coverage } from "./coverage.js"
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -68,6 +69,7 @@ test("CLI and MCP use the same local grants, output schemas and errors", async (
     new StdioClientTransport({ command: process.execPath, args: [path, "mcp"], env }),
   )
   t.after(() => client.close())
+  assert.equal(client.getServerVersion().version, pkg.version)
   const { tools } = await client.listTools()
   assert.equal(tools.length, 4)
   assert.ok(tools.every((tool) => tool.annotations.readOnlyHint && tool.outputSchema))

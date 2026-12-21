@@ -12,9 +12,12 @@
     "package:mac": "turbo run package:mac --filter=whenkit",
     "test:package": "npm run test:package --workspace=whenkit",
     "check": "prettier --check \"apps/*/{src,test}/*.{ts,js}\" \"packages/*/{src,test}/*.{ts,js}\" && turbo run test",
+    "changeset": "changeset",
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
     "coverage": "bash scripts/coverage.sh"
   },
   "devDependencies": {
+    "@changesets/cli": "3.2.0",
     "@types/node": "24.19.5",
     "monocart-coverage-reports": "3.3.2",
     "prettier": "3.10.3",

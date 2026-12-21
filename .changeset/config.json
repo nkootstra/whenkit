@@ -1,0 +1,6 @@
+{
+  "baseBranch": "main",
+  "access": "public",
+  "commit": false,
+  "privatePackages": { "version": false, "tag": false }
+}

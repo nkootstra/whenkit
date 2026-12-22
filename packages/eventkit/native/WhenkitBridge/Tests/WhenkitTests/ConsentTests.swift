@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import Whenkit
 
@@ -55,4 +56,51 @@ import Testing
         }
         #expect(failed.status == "unavailable")
     }
+}
+
+@MainActor @Test func calendarPermissionAlertRequiresContinue() {
+    _ = NSApplication.shared
+    for response in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertSecondButtonReturn, .abort] {
+        let confirmed = Whenkit.confirmAccess { alert in
+            #expect(alert.buttons.map(\.title) == ["Continue", "Cancel"])
+            #expect(alert.informativeText.contains("full access"))
+            #expect(alert.informativeText.contains("does not change events"))
+            return response
+        }
+        #expect(confirmed == (response == .alertFirstButtonReturn))
+    }
+}
+
+@MainActor @Test func consentAlertRequiresExplicitApprovalAndMapsTheChosenCalendar() {
+    _ = NSApplication.shared
+    let request = Consent(name: "planner", alias: "Office", access: .details,
+                          calendars: ["Work", "Work"])
+    let missing = request.present { _ in .alertSecondButtonReturn }
+    #expect(missing.status == "cancelled")
+    for response in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertSecondButtonReturn, .abort] {
+        let reply = request.present { alert in
+            #expect(alert.buttons.map(\.title) == ["Deny", "Allow Access"])
+            #expect(alert.informativeText.contains("planner"))
+            #expect(alert.informativeText.contains("Office"))
+            #expect(alert.informativeText.contains("invitees"))
+            #expect(alert.informativeText.contains("until revoked"))
+            let menu = alert.accessoryView as? NSPopUpButton
+            #expect(menu?.itemTitles == ["Choose a calendar", "1. Work", "2. Work"])
+            menu?.selectItem(at: 2)
+            return response
+        }
+        #expect(reply.index == (response == .alertSecondButtonReturn ? 1 : nil))
+    }
+}
+
+@MainActor @Test func discoveryAlertOffersOnlyTheCalendarNameAndAccount() {
+    _ = NSApplication.shared
+    let request = Consent(name: "planner", alias: "Office", access: .discover, calendars: ["Work"])
+    let reply = request.present { alert in
+        #expect(alert.buttons.map(\.title) == ["Deny", "Share Name"])
+        #expect(alert.informativeText == Consent.Access.discover.details)
+        return .alertSecondButtonReturn
+    }
+    #expect(reply.status == "approved")
+    #expect(reply.index == 0)
 }

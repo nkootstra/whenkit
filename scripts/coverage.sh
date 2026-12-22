@@ -23,10 +23,12 @@ ln -s dist "$work/apps/cli/.test-dist"
     (cd "$pkg" && node --import "$root/scripts/coverage-env.mjs" --test test/*.test.js)
   done
   unset NODE_V8_COVERAGE
-  node "$root/scripts/coverage-report.mjs"
 )
 
 bridge=packages/eventkit/native/WhenkitBridge
 swift test --package-path "$bridge" --scratch-path "$work/swift" --enable-code-coverage
-xcrun llvm-cov report "$work/swift/debug/Whenkit" \
-  -instr-profile="$work/swift/debug/codecov/default.profdata" | tee coverage/swift.txt
+binary="$work/swift/debug/Whenkit"
+profile="$work/swift/debug/codecov/default.profdata"
+xcrun llvm-cov report "$binary" -instr-profile="$profile" | tee coverage/swift.txt
+xcrun llvm-cov export "$binary" -instr-profile="$profile" -summary-only > "$work/swift.json"
+(cd "$work" && node "$root/scripts/coverage-report.mjs")

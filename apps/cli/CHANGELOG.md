@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Start `--help`, `--version` and `capabilities` faster by loading calendar providers only when needed.
 - Stop reading additional Apple calendars when Whenkit detects that access was revoked. Reject damaged companion replies.
 - Keep day and week queries and tomorrow’s event counts within the correct local dates when daylight saving time skips midnight.
 - Report unsupported fixed UTC offsets before checking credentials. Use a named time zone such as `Europe/Amsterdam`.

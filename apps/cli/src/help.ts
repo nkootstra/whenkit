@@ -1,4 +1,4 @@
-import { readHelp } from "./reads.js"
+import { readHelp } from "./read-commands.js"
 import { accessModes } from "./access.js"
 import pkg from "../package.json" with { type: "json" }
 import { ClientError } from "./errors.js"

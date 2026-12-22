@@ -2,17 +2,18 @@ import { version } from "./help.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
-import { calendarTools, responses, type FetchCalendar } from "./protocol.js"
+import { calendarTools } from "./tools.js"
+import { toolFields, responses, type FetchCalendar } from "./protocol.js"
 import { ClientError } from "./errors.js"
 
 export async function mcp(fetch: FetchCalendar) {
   const server = new McpServer({ name: "whenkit", version })
-  for (const { name, route, description, fields } of calendarTools) {
+  for (const { name, route, description } of calendarTools) {
     server.registerTool(
       name,
       {
         description,
-        inputSchema: z.strictObject(fields),
+        inputSchema: z.strictObject(toolFields[route]),
         outputSchema: responses[route],
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       },

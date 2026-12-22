@@ -109,6 +109,10 @@ The coverage run compiles an isolated copy with source maps. It includes CLI chi
 
 Native tests use unsaved EventKit objects and simulate permission changes. The [signed app checks](docs/macos-permissions.md) cover the macOS prompt and system permission switch.
 
+### Measure CLI startup
+
+Run `npm run benchmark:startup` from the repository root. It builds the CLI and measures `--version`, `--help` and `capabilities --json` without accessing calendars. Each command runs once to warm the file cache, then 20 times in separate Node processes. The table shows median and 95th percentile elapsed time, including process startup and exit. Compare runs on the same machine and Node version with other workloads stopped.
+
 ### Run locally
 
 The ordinary build can read iCalendar subscriptions. For Apple Calendar, follow the [signed build instructions](docs/macos-permissions.md) on an Apple Silicon Mac. Run the [setup and query examples](apps/cli/README.md). Run these commands from the repository root to use the local build.

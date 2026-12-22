@@ -14,7 +14,8 @@
     "check": "prettier --check \"apps/*/{src,test}/*.{ts,js}\" \"packages/*/{src,test}/*.{ts,js}\" && turbo run test",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
-    "coverage": "bash scripts/coverage.sh"
+    "coverage": "bash scripts/coverage.sh",
+    "benchmark:startup": "npm run build && node scripts/benchmark-startup.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.2.0",

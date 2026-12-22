@@ -1,9 +1,9 @@
+import { accessModes } from "./access.js"
 import pkg from "../package.json" with { type: "json" }
 import { ClientError } from "./errors.js"
 
 export const { version } = pkg
-const requestOptions =
-  "NAME [--calendar ID] [--access busy|agenda|travel|details] [--alias NAME] [--apple] (--dry-run | --request) --json"
+const requestOptions = `NAME [--calendar ID] [--access ${accessModes.join("|")}] [--alias NAME] [--apple] (--dry-run | --request) --json`
 const dates = "[--tz ZONE] [--calendars ID,ID] [--json]"
 const hours = "[--tomorrow] [--between HH:MM-HH:MM]"
 const commands: Record<string, [string, string, string]> = {

@@ -103,7 +103,7 @@ npm test -- --filter=@whenkit/core --filter=@whenkit/ical
 
 ### Test coverage
 
-On macOS, run `npm run coverage` after installing dependencies. Open `coverage/typescript/index.html` for the TypeScript report. See `coverage/swift.txt` for Swift. The Node 24 macOS job adds both summaries to GitHub Actions.
+On macOS, run `npm run coverage` after installing dependencies. Open `coverage/typescript/index.html` for the TypeScript report. See `coverage/swift.txt` for Swift. The Node 24 macOS job adds both summaries to GitHub Actions. Coverage must reach 84% of TypeScript lines, 75% of TypeScript branches and 77% of Swift lines.
 
 The coverage run compiles an isolated copy with source maps. It includes CLI child processes and the iCalendar worker. The regular checks still test the bundled CLI. Tear generates repeatable provider outages, permission combinations and overlapping events. To replay a failure, use the replay command in the test output from `packages/core`.
 

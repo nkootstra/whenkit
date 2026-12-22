@@ -9,6 +9,7 @@ export {
   CalendarReader,
   type Route,
   type Query,
+  inCalendarZone,
   read,
 } from "./read.js"
 export { Connection, combine, belongsTo, calendarRef, type Source } from "./connections.js"

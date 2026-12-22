@@ -1,3 +1,4 @@
+import { inCalendarZone } from "@whenkit/core"
 import { Temporal } from "@js-temporal/polyfill"
 import { parseArgs } from "node:util"
 import { get, type IncomingMessage } from "node:http"
@@ -104,10 +105,10 @@ export function argumentsFor(
   const tz = values.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   let local
   try {
-    local = now.toZonedDateTimeISO(tz)
+    local = inCalendarZone(now, tz)
   } catch {
     throw new ClientError(
-      "Use a valid time zone.",
+      "Use a named time zone, such as Europe/Amsterdam.",
       2,
       "invalid_timezone",
       "whenkit today --tz Europe/Amsterdam",

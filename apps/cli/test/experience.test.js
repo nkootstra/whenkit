@@ -149,3 +149,10 @@ test("agents can request JSON before the command or after its options", () => {
   }
   assert.deepEqual(readdirSync(HOME), [])
 })
+
+test("fixed UTC offsets are rejected before asking for calendar access", () => {
+  const result = run("today", "--tz", "+02:00", "--json")
+  assert.equal(result.status, 2, result.stderr)
+  assert.equal(JSON.parse(result.stderr).error.code, "invalid_timezone")
+  assert.deepEqual(readdirSync(HOME), [])
+})

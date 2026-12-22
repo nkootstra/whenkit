@@ -231,3 +231,22 @@ private final class TestStore: EKEventStore {
         #expect(store.inventories == (after == 0 ? 1 : 2))
     }
 }
+
+@MainActor @Test func probeResolvesTheEndOfTomorrowAfterASkippedMidnight() throws {
+    let store = TestStore()
+    let other = EKCalendar(for: .event, eventStore: store)
+    other.source = TestSource()
+    store.extra = [other]
+    var clock = Calendar(identifier: .gregorian)
+    clock.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+    let iso = ISO8601DateFormatter()
+    let now = try #require(iso.date(from: "2018-11-03T12:00:00Z"))
+    let reply = Whenkit.probe(store: store, authorization: { "fullAccess" },
+                              select: { $0.map(\.key) }, clock: clock, now: { now })
+    #expect(reply.status == "fullAccess")
+    #expect(store.windows.count == 2)
+    for window in store.windows {
+        #expect(iso.string(from: window.start) == "2018-11-04T03:00:00Z")
+        #expect(iso.string(from: window.end) == "2018-11-05T02:00:00Z")
+    }
+}

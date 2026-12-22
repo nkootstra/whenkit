@@ -88,8 +88,8 @@ struct Whenkit {
         guard calendars.count >= 2 else { return Reply(status: "incomplete") }
         guard let keys = select(calendars) else { return Reply(status: "cancelled") }
 
-        guard let start = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: now())),
-              let end = clock.date(byAdding: .day, value: 1, to: start)
+        guard let tomorrow = clock.date(byAdding: .day, value: 1, to: now()),
+              let day = clock.dateInterval(of: .day, for: tomorrow)
         else { return Reply(status: "unavailable") }
 
         guard authorization() == "fullAccess" else { return Reply(status: "denied") }
@@ -102,7 +102,7 @@ struct Whenkit {
         do {
             let counts = try readCounts(keys, from: available) { calendar in
                 guard authorization() == "fullAccess" else { throw ReadFailure.denied }
-                let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+                let predicate = store.predicateForEvents(withStart: day.start, end: day.end, calendars: [calendar])
                 return store.events(matching: predicate).count
             }
             guard authorization() == "fullAccess" else { return Reply(status: "denied") }

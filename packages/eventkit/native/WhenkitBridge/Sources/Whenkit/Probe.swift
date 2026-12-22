@@ -76,14 +76,19 @@ struct Whenkit {
             }
             return Reply(status: permission())
         }
-        let access = permission()
+        return probe(store: store, authorization: permission, select: select)
+    }
+
+    @MainActor static func probe(store: EKEventStore, authorization: () -> String,
+                                 select: ([EKCalendar]) -> [CalendarKey]?,
+                                 clock: Calendar = .current, now: () -> Date = Date.init) -> Reply {
+        let access = authorization()
         guard access == "fullAccess" else { return Reply(status: access) }
         let calendars = store.calendars(for: .event)
         guard calendars.count >= 2 else { return Reply(status: "incomplete") }
         guard let keys = select(calendars) else { return Reply(status: "cancelled") }
 
-        let clock = Calendar.current
-        guard let start = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: Date())),
+        guard let start = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: now())),
               let end = clock.date(byAdding: .day, value: 1, to: start)
         else { return Reply(status: "unavailable") }
 
@@ -93,7 +98,7 @@ struct Whenkit {
                 return Reply(status: "incomplete")
             }
         }
-        guard permission() == "fullAccess" else { return Reply(status: "denied") }
+        guard authorization() == "fullAccess" else { return Reply(status: "denied") }
         do {
             let counts = try readCounts(keys, from: available) { calendar in
                 let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
@@ -101,7 +106,7 @@ struct Whenkit {
             }
             guard keys.allSatisfy({ store.calendar(withIdentifier: $0.calendar)?.key == $0 })
             else { return Reply(status: "incomplete") }
-            guard permission() == "fullAccess" else { return Reply(status: "denied") }
+            guard authorization() == "fullAccess" else { return Reply(status: "denied") }
             return Reply(status: "fullAccess", counts: counts)
         } catch { return Reply(status: "incomplete") }
     }

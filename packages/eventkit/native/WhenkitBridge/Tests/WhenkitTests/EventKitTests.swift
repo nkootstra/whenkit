@@ -16,15 +16,20 @@ private final class TestStore: EKEventStore {
         calendar.title = "Work"
         return calendar
     }()
+    var extra = [EKCalendar]()
+    var inventories = 0
     var resets = 0
     var reads = 0
     var removed = false
     var items = [EKEvent]()
 
     override func reset() { resets += 1 }
-    override func calendars(for entityType: EKEntityType) -> [EKCalendar] { [work] }
+    override func calendars(for entityType: EKEntityType) -> [EKCalendar] {
+        inventories += 1
+        return [work] + extra
+    }
     override func calendar(withIdentifier identifier: String) -> EKCalendar? {
-        removed || work.calendarIdentifier != identifier ? nil : work
+        removed ? nil : ([work] + extra).first { $0.calendarIdentifier == identifier }
     }
     override func events(matching predicate: NSPredicate) -> [EKEvent] {
         reads += 1
@@ -160,4 +165,43 @@ private final class TestStore: EKEventStore {
     #expect(owner.isCurrentUser)
     #expect(owner.status == "tentative")
     #expect(owner.role == "required")
+}
+
+@MainActor @Test func probeRequiresAccessAndTwoCalendarsBeforeSelection() {
+    let store = TestStore()
+    let select: ([EKCalendar]) -> [CalendarKey]? = { _ in
+        Issue.record("Unexpected calendar picker")
+        return nil
+    }
+    for status in ["denied", "restricted", "writeOnly", "notDetermined"] {
+        let reply = Whenkit.probe(store: store, authorization: { status }, select: select)
+        #expect(reply.status == status)
+        #expect(reply.counts == nil)
+    }
+    #expect(store.inventories == 0)
+    let reply = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: select)
+    #expect(reply.status == "incomplete")
+    #expect(store.reads == 0)
+}
+
+@MainActor @Test func probeHandlesCancellationInvalidSelectionAndDisappearance() {
+    let store = TestStore()
+    let other = EKCalendar(for: .event, eventStore: store)
+    other.source = TestSource()
+    store.extra = [other]
+    let cancelled = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: { _ in nil })
+    #expect(cancelled.status == "cancelled")
+    let duplicate = Whenkit.probe(store: store, authorization: { "fullAccess" },
+                                 select: { _ in [other.key, other.key] })
+    #expect(duplicate.status == "incomplete")
+    #expect(store.reads == 0)
+    let pair = [store.work.key, other.key]
+    let success = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: { _ in pair })
+    #expect(success.status == "fullAccess")
+    #expect(success.counts == [0, 0])
+    #expect(store.reads == 2)
+    store.removed = true
+    let missing = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: { _ in pair })
+    #expect(missing.status == "incomplete")
+    #expect(missing.counts == nil)
 }

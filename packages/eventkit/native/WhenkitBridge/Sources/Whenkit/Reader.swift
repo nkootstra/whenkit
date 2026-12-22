@@ -86,9 +86,10 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     guard request.op == "query", let from = request.from, let to = request.to,
           to > from, Double(to) - Double(from) <= 745 * 3600000,
           let selections = request.selections, !selections.isEmpty,
+          Set(selections.map(\.id)).count == selections.count,
           Set(selections.map(\.key)).count == selections.count else { return incomplete }
-    let selected = selections.compactMap { selection in calendars.first { $0.key == selection.key } }
-    guard selected.count == selections.count else { return incomplete }
+    guard let available = calendarIndex(calendars),
+          selections.allSatisfy({ available[$0.key] != nil }) else { return incomplete }
     let lower = Date(timeIntervalSince1970: Double(from) / 1000)
     let upper = Date(timeIntervalSince1970: Double(to) / 1000)
     let day = DateFormatter()
@@ -97,11 +98,14 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     day.dateFormat = "yyyy-MM-dd"
     var groups = [CalendarResult]()
     var count = 0
-    for (index, calendar) in selected.enumerated() {
+    for selection in selections {
+        guard access() == "fullAccess" else { return Response(id: id, status: "denied") }
+        guard let calendar = available[selection.key] else { return incomplete }
         var items = [Occurrence]()
-        let selection = selections[index]
         let predicate = store.predicateForEvents(withStart: lower, end: upper, calendars: [calendar])
-        for event in store.events(matching: predicate) {
+        let events = store.events(matching: predicate)
+        guard access() == "fullAccess" else { return Response(id: id, status: "denied") }
+        for event in events {
             guard event.calendar?.key == selection.key, let start = event.startDate,
                   var end = event.endDate, end >= start else { return incomplete }
             if event.status == .canceled || event.attendees?.contains(where: {
@@ -172,12 +176,19 @@ func serveReader(path: String) throws {
     while true {
         let chunk = stream.availableData
         guard !chunk.isEmpty else { return }
-        buffer.append(chunk)
-        guard buffer.count <= 262144 else { return }
-        guard buffer.last == 10 else { continue }
-        var result = try readerReply(buffer, store: store, access: permission)
-        buffer.removeAll(keepingCapacity: true)
-        result.append(10)
-        try stream.write(contentsOf: result)
+        // A socket read can contain part of a request or several complete requests.
+        var remaining = chunk[...]
+        while !remaining.isEmpty {
+            let frame = remaining.prefix { $0 != 10 }
+            guard buffer.count + frame.count < 262144 else { return }
+            buffer.append(frame)
+            remaining = remaining.dropFirst(frame.count)
+            if remaining.isEmpty { break }
+            remaining = remaining.dropFirst()
+            var result = try readerReply(buffer, store: store, access: permission)
+            buffer.removeAll(keepingCapacity: true)
+            result.append(10)
+            try stream.write(contentsOf: result)
+        }
     }
 }

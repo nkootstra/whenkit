@@ -333,3 +333,30 @@ test("turning off the last calendar requires confirmation and only removes that 
   assert.equal(cleared.status, 0, cleared.stdout + cleared.stderr)
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).profiles, [])
 })
+
+test("setup asks again for a duplicate alias without changing the first grant", (t) => {
+  const env = fixture(t)
+  const result = setup(env, [
+    [menu, ""],
+    [calendars, both],
+    [access, down],
+    ["Visible alias", "Office"],
+    [access, down.repeat(2)],
+    ["Visible alias", "Office"],
+    ["Choose a unique, nonempty alias.", "Meetings"],
+    ["y/N", "y"],
+  ])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const saved = spawnSync(
+    process.execPath,
+    ["dist/cli.js", "agent", "inspect", "personal", "--json"],
+    { env, encoding: "utf8" },
+  )
+  assert.deepEqual(
+    JSON.parse(saved.stdout).grants.map(({ alias, access }) => [alias, access]),
+    [
+      ["Office", "busy"],
+      ["Meetings", "agenda"],
+    ],
+  )
+})

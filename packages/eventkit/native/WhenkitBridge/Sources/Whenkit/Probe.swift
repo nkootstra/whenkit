@@ -6,20 +6,28 @@ struct CalendarKey: Hashable, Codable {
     let calendar: String
 }
 
-enum ReadFailure: Error { case incomplete }
+enum ReadFailure: Error { case incomplete, denied }
 
 func readCounts<T>(_ keys: [CalendarKey], from available: [CalendarKey: T],
-                   count: (T) -> Int) throws -> [Int] {
+                   count: (T) throws -> Int) throws -> [Int] {
     guard keys.count == 2, keys[0] != keys[1],
           let first = available[keys[0]], let second = available[keys[1]]
     else { throw ReadFailure.incomplete }
-    return [count(first), count(second)]
+    return try [count(first), count(second)]
 }
 
 extension EKCalendar {
     var key: CalendarKey {
         CalendarKey(source: source.sourceIdentifier, calendar: calendarIdentifier)
     }
+}
+
+func calendarIndex(_ calendars: [EKCalendar]) -> [CalendarKey: EKCalendar]? {
+    var index = [CalendarKey: EKCalendar]()
+    for calendar in calendars {
+        guard index.updateValue(calendar, forKey: calendar.key) == nil else { return nil }
+    }
+    return index
 }
 
 struct Reply: Encodable {
@@ -64,46 +72,62 @@ struct Whenkit {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let store = EKEventStore()
         if mode == "auth" {
-            if ["notDetermined", "writeOnly"].contains(permission()) {
-                let alert = NSAlert()
-                alert.messageText = "Allow Whenkit to read calendars?"
-                alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
-                alert.addButton(withTitle: "Continue")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn else { return Reply(status: "cancelled") }
-                do { _ = try await store.requestFullAccessToEvents() }
-                catch { return Reply(status: "unavailable") }
+            return await authorize(status: permission, confirm: confirmAccess) {
+                _ = try await store.requestFullAccessToEvents()
             }
-            return Reply(status: permission())
         }
-        let access = permission()
+        return probe(store: store, authorization: permission, select: select)
+    }
+
+    @MainActor static func authorize(status: () -> String, confirm: () -> Bool,
+                                     request: () async throws -> Void) async -> Reply {
+        let current = status()
+        guard current == "notDetermined" || current == "writeOnly" else { return Reply(status: current) }
+        guard confirm() else { return Reply(status: "cancelled") }
+        do { try await request() }
+        catch { return Reply(status: "unavailable") }
+        return Reply(status: status())
+    }
+
+    @MainActor private static func confirmAccess() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Allow Whenkit to read calendars?"
+        alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    @MainActor static func probe(store: EKEventStore, authorization: () -> String,
+                                 select: ([EKCalendar]) -> [CalendarKey]?,
+                                 clock: Calendar = .current, now: () -> Date = Date.init) -> Reply {
+        let access = authorization()
         guard access == "fullAccess" else { return Reply(status: access) }
         let calendars = store.calendars(for: .event)
         guard calendars.count >= 2 else { return Reply(status: "incomplete") }
         guard let keys = select(calendars) else { return Reply(status: "cancelled") }
 
-        let clock = Calendar.current
-        guard let start = clock.date(byAdding: .day, value: 1, to: clock.startOfDay(for: Date())),
-              let end = clock.date(byAdding: .day, value: 1, to: start)
+        guard let tomorrow = clock.date(byAdding: .day, value: 1, to: now()),
+              let day = clock.dateInterval(of: .day, for: tomorrow)
         else { return Reply(status: "unavailable") }
 
-        var available = [CalendarKey: EKCalendar]()
-        for calendar in store.calendars(for: .event) {
-            guard available.updateValue(calendar, forKey: calendar.key) == nil else {
-                return Reply(status: "incomplete")
-            }
+        guard authorization() == "fullAccess" else { return Reply(status: "denied") }
+        guard let available = calendarIndex(store.calendars(for: .event)) else {
+            return Reply(status: "incomplete")
         }
-        guard permission() == "fullAccess" else { return Reply(status: "denied") }
         do {
             let counts = try readCounts(keys, from: available) { calendar in
-                let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+                guard authorization() == "fullAccess" else { throw ReadFailure.denied }
+                let predicate = store.predicateForEvents(withStart: day.start, end: day.end, calendars: [calendar])
                 return store.events(matching: predicate).count
             }
+            guard authorization() == "fullAccess" else { return Reply(status: "denied") }
             guard keys.allSatisfy({ store.calendar(withIdentifier: $0.calendar)?.key == $0 })
             else { return Reply(status: "incomplete") }
-            guard permission() == "fullAccess" else { return Reply(status: "denied") }
+            guard authorization() == "fullAccess" else { return Reply(status: "denied") }
             return Reply(status: "fullAccess", counts: counts)
-        } catch { return Reply(status: "incomplete") }
+        } catch ReadFailure.denied { return Reply(status: "denied") }
+        catch { return Reply(status: "incomplete") }
     }
 
     @MainActor static func select(_ calendars: [EKCalendar]) -> [CalendarKey]? {

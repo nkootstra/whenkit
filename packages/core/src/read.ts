@@ -98,6 +98,11 @@ const validQuery = Schema.is(Query)
 // A 31-day window can include an extra hour when daylight saving time ends.
 const maxWindowMs = (31 * 24 + 1) * 3600000
 
+export function inCalendarZone(instant: Temporal.Instant, tz: string) {
+  if (/^[+-]/.test(tz)) throw new RangeError("Expected a named time zone")
+  return instant.toZonedDateTimeISO(tz)
+}
+
 export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[], query: Query) {
   const invalid = new ReadError({ code: "invalid_request" })
   if (!validQuery(query)) return yield* invalid
@@ -113,9 +118,8 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
   }
   yield* Effect.try({
     try: () => {
-      if (!tz || /^[+-]/.test(tz)) throw invalid
-      Temporal.Instant.fromEpochMilliseconds(from).toZonedDateTimeISO(tz)
-      Temporal.Instant.fromEpochMilliseconds(to).toZonedDateTimeISO(tz)
+      inCalendarZone(Temporal.Instant.fromEpochMilliseconds(from), tz)
+      inCalendarZone(Temporal.Instant.fromEpochMilliseconds(to), tz)
     },
     catch: () => invalid,
   })

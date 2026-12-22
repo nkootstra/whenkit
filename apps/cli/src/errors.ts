@@ -9,6 +9,15 @@ export class ClientError extends Error {
   }
 }
 
+export function invalidOptions(command: string) {
+  return new ClientError(
+    "Check the options for this command.",
+    2,
+    "invalid_arguments",
+    "whenkit " + command + " --help",
+  )
+}
+
 export function report(error: unknown, json: boolean) {
   const failure =
     error instanceof ClientError

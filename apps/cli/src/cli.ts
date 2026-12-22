@@ -1,21 +1,19 @@
 #!/usr/bin/env node
-import {
-  connectionCommand,
-  runWithProviders,
-  doctor,
-  setupChoices,
-  setupMenu,
-} from "./providers.js"
+import { connectionCommand, doctor, setupChoices, setupMenu } from "./connections.js"
+import { runWithProviders } from "./providers.js"
 
 import { administer, inspectProfiles } from "./profiles.js"
-import { accessModes, accessQuestion, newOrExisting } from "./grants.js"
-import { client, ClientError, readInput, fetchLocal } from "./client.js"
+import { newOrExisting } from "./grants.js"
+import { accessModes, accessQuestion } from "./access.js"
+import { calendarTools } from "./protocol.js"
+import { readInput, isReadCommand } from "./reads.js"
+import { client, fetchLocal } from "./client.js"
 import { listen } from "./server.js"
 
 import { discovery, version } from "./help.js"
-import { report } from "./errors.js"
+import { ClientError, invalidOptions, report } from "./errors.js"
 import { directRead } from "./direct.js"
-import { inventory, requestAccess } from "./onboarding.js"
+import { requestAccess } from "./onboarding.js"
 
 async function serve() {
   const config = newOrExisting()
@@ -30,12 +28,13 @@ async function serve() {
 }
 
 async function main(args: string[], json: boolean) {
-  if (args[0] === "--json") args = args.length === 1 ? [] : [...args.slice(1), "--json"]
+  const plain = args.filter((arg) => arg !== "--json")
+  const [cmd, action] = plain
+  if (args.length - plain.length > 1) throw new ClientError("Supply --json only once.", 2)
+  if (args[0] === "--json") args = plain.length ? [...plain, "--json"] : []
   if (discovery(args, json)) return 0
-  const [cmd, action] = args
   const terminal = Boolean(process.stdin.isTTY && process.stderr.isTTY)
   const interactive = terminal && !json
-  const plain = args.filter((a) => a !== "--json")
   const nativeApproval = process.platform === "darwin" && process.arch === "arm64"
   const usage = () =>
     new ClientError("Check command options.", 2, "invalid_arguments", "whenkit " + cmd + " --help")
@@ -49,7 +48,7 @@ async function main(args: string[], json: boolean) {
         access: accessModes,
         accessQuestion,
         readOnly: true,
-        tools: ["list_calendars", "list_events", "get_busy_intervals", "find_free_time"],
+        tools: calendarTools.map((tool) => tool.name),
         onboarding: ["status", "setup --dry-run", "discover", "agent add", "mcp install", "doctor"],
       }),
     )
@@ -100,24 +99,16 @@ async function main(args: string[], json: boolean) {
     }
     return 0
   }
-  if (
-    scoped &&
-    ((cmd === "mcp" && action === "install") ||
-      [
-        "agent",
-        "discover",
-        "connections",
-        "setup",
-        "connect",
-        "disconnect",
-        "auth",
-        "probe",
-        "doctor",
-        "pause",
-        "resume",
-        "serve",
-      ].includes(cmd))
-  )
+  if (isReadCommand(cmd)) {
+    await client(readInput(args), terminal && process.stdout.isTTY && !scoped ? direct : fetch)
+    return 0
+  }
+  if (cmd === "mcp" && action !== "install") {
+    if (args.length !== 1) throw invalidOptions(cmd)
+    await (await import("./mcp.js")).mcp(fetch)
+    return 0
+  }
+  if (scoped)
     throw new ClientError(
       "This client cannot run owner commands.",
       3,
@@ -176,18 +167,12 @@ async function main(args: string[], json: boolean) {
       )
     if (cmd === "setup" && args.length === 1) {
       const selection = await setupMenu(nativeApproval)
-      return "exit" in selection
-        ? selection.exit
-        : administer(args, inventory, selection.subscription)
+      return "exit" in selection ? selection.exit : administer(args, selection.subscription)
     }
-    return administer(args, inventory)
+    return administer(args)
   }
   if (cmd === "serve" && args.length === 1) await serve()
-  else if (cmd === "mcp" && args.length === 1) await (await import("./mcp.js")).mcp(fetch)
-  else {
-    const input = readInput(args)
-    await client(input, terminal && process.stdout.isTTY && !scoped ? direct : fetch)
-  }
+  else throw invalidOptions(cmd)
   return 0
 }
 const args = process.argv.slice(2)

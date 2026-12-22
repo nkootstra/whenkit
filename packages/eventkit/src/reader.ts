@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer"
 import { createServer, type Socket } from "node:net"
 import { mkdtemp, rm } from "node:fs/promises"
 import { once } from "node:events"
@@ -60,10 +61,12 @@ function exchange(socket: Socket, request: string): Promise<string> {
       size += chunk.length
       if (size > 4194305) return socket.destroy()
       chunks.push(chunk)
-      if (chunk.includes(10)) {
-        finish()
-        resolve(Buffer.concat(chunks).toString())
-      }
+      const newline = chunk.indexOf(10)
+      if (newline < 0) return
+      const frame = Buffer.concat(chunks, size)
+      if (newline !== chunk.length - 1 || !isUtf8(frame)) return socket.destroy()
+      finish()
+      resolve(frame.toString())
     }
     socket.once("close", closed)
     socket.on("data", receive)

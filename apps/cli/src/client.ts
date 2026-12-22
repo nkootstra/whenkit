@@ -1,12 +1,12 @@
+import type { readInput } from "./reads.js"
 import { Temporal } from "@js-temporal/polyfill"
-import { parseArgs } from "node:util"
 import { get, type IncomingMessage } from "node:http"
 import { host, port, responses, type Endpoint, type FetchCalendar } from "./protocol.js"
-import { text, clientSocket, accessMode } from "./grants.js"
+import { clientSocket } from "./grants.js"
+import { accessMode } from "./access.js"
 
 import { ClientError } from "./errors.js"
-export { ClientError } from "./errors.js"
-import { render } from "./render.js"
+import { render, text } from "./render.js"
 export async function fetchLocal(
   token: string | undefined,
   route: Endpoint,
@@ -71,110 +71,6 @@ export async function fetchLocal(
   return responses[route].parse(JSON.parse(Buffer.concat(body).toString()))
 }
 
-function invalid(): never {
-  throw new ClientError("Invalid arguments.", 2)
-}
-
-export function argumentsFor(
-  args: string[],
-  now = Temporal.Now.instant(),
-): { route: Endpoint; query: URLSearchParams; json?: boolean; buffer?: number } {
-  const [command, ...flags] = args
-  const { values, tokens } = parseArgs({
-    tokens: true,
-    args: flags,
-    options: {
-      json: { type: "boolean" },
-      tomorrow: { type: "boolean" },
-      between: { type: "string" },
-      buffer: { type: "string" },
-      duration: { type: "string" },
-      tz: { type: "string" },
-      calendars: { type: "string" },
-    },
-  })
-  if (tokens.filter((t) => t.kind === "option").length !== Object.keys(values).length) invalid()
-  if (command === "calendars") {
-    if (Object.keys(values).some((k) => k !== "json")) invalid()
-    return { route: command, query: new URLSearchParams(), json: values.json }
-  }
-  const timed = command === "busy" || command === "free"
-  if (!timed && !["today", "tomorrow", "next", "week"].includes(command)) invalid()
-  if (!timed && (values.tomorrow || values.between !== undefined)) invalid()
-  const tz = values.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  let local
-  try {
-    local = now.toZonedDateTimeISO(tz)
-  } catch {
-    throw new ClientError(
-      "Use a valid time zone.",
-      2,
-      "invalid_timezone",
-      "whenkit today --tz Europe/Amsterdam",
-    )
-  }
-  let from = local.startOfDay()
-  if (values.tomorrow || command === "tomorrow") from = from.add({ days: 1 })
-  if (command === "week") from = from.subtract({ days: from.dayOfWeek - 1 })
-  if (command === "next") from = local
-  let to = from.add({ days: command === "week" || command === "next" ? 7 : 1 })
-  if (values.between !== undefined) {
-    try {
-      const match = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(values.between)
-      if (!match) invalid()
-      const time = (t: string) =>
-        from.toPlainDate().toPlainDateTime(t).toZonedDateTime(tz, { disambiguation: "reject" })
-      to = time(match[2])
-      from = time(match[1])
-      if (from.epochMilliseconds >= to.epochMilliseconds) invalid()
-    } catch {
-      throw new ClientError(
-        "Choose a valid time range with the start before the end.",
-        2,
-        "invalid_range",
-        "whenkit " +
-          command +
-          (command === "free" ? " --duration 30m" : "") +
-          " --between 09:00-17:00",
-      )
-    }
-  }
-  const iso = (t: typeof from) => t.toInstant().toString({ smallestUnit: "millisecond" })
-  const query = new URLSearchParams({ from: iso(from), to: iso(to), tz })
-  if (values.calendars !== undefined) query.set("calendars", values.calendars)
-  let buffer = 0
-  if (command === "free") {
-    const duration = (key: "buffer" | "duration") => {
-      const match = /^([1-9]\d*)(m|h)$/.exec(values[key] ?? "")
-      const minutes = match ? Number(match[1]) * (match[2] === "h" ? 60 : 1) : NaN
-      if (!Number.isSafeInteger(minutes) || minutes > 1440)
-        throw new ClientError(
-          "Specify --" + key + " in minutes or hours, up to 24h.",
-          2,
-          values[key] === undefined ? "missing_" + key : "invalid_" + key,
-          "whenkit free --duration 30m",
-        )
-      return minutes
-    }
-    query.set("durationMinutes", String(duration("duration")))
-    if (values.buffer !== undefined) buffer = duration("buffer")
-  } else if (values.duration !== undefined || values.buffer !== undefined) invalid()
-  return { route: timed ? command : "events", query, json: values.json, buffer }
-}
-
-export function readInput(args: string[]) {
-  try {
-    return { command: args[0], ...argumentsFor(args) }
-  } catch (error) {
-    if (error instanceof ClientError && error.code !== "invalid_arguments") throw error
-    throw new ClientError(
-      "Check the options for this command.",
-      2,
-      "invalid_arguments",
-      "whenkit " + args[0] + " --help",
-    )
-  }
-}
 export async function client(input: ReturnType<typeof readInput>, fetch: FetchCalendar) {
   const { command, route, query, json, buffer } = input
   const data = buffer ? await bufferedFree(fetch, query, buffer) : await fetch(route, query)

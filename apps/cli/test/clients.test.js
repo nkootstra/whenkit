@@ -72,6 +72,17 @@ test("CLI and MCP use the same local grants, output schemas and errors", async (
   assert.equal(client.getServerVersion().version, pkg.version)
   const { tools } = await client.listTools()
   assert.equal(tools.length, 4)
+  const capabilities = await cli("capabilities")
+  assert.deepEqual(capabilities.tools, [
+    "list_calendars",
+    "list_events",
+    "get_busy_intervals",
+    "find_free_time",
+  ])
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    capabilities.tools,
+  )
   assert.ok(tools.every((tool) => tool.annotations.readOnlyHint && tool.outputSchema))
   const interval = { from: "2026-12-22T09:00:00+01:00", to: "2026-12-22T12:00:00+01:00" }
   const call = async (name, args = interval) => {

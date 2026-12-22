@@ -39,7 +39,7 @@ export const eventKit = (app: string) =>
         )
         if (reply.id !== id) return yield* incomplete()
         if (reply.status === "too_large") return yield* new ReadError({ code: "too_large" })
-        if (reply.status !== "ok") return yield* incomplete()
+        if (reply.status !== "ok" || (reply.calendars && reply.results)) return yield* incomplete()
         return reply
       })
 
@@ -85,7 +85,10 @@ export const eventKit = (app: string) =>
                 (event) =>
                   (event.details !== undefined &&
                     !(grant.agenda && grant.locations && grant.details)) ||
-                  (!grant.agenda && event.title !== undefined) ||
+                  (!grant.agenda &&
+                    (event.title !== undefined ||
+                      event.startDate !== undefined ||
+                      event.endDate !== undefined)) ||
                   (!grant.locations && (event.location !== undefined || event.coordinates)),
               )
             ) {

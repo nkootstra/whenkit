@@ -1,22 +1,19 @@
 import { randomUUID } from "node:crypto"
 import * as Prompt from "effect/cli/Prompt"
 import type { Calendar, Grant } from "@whenkit/core"
+import { inventory } from "./providers.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm } from "./prompt.js"
+import { newOrExisting, removeProfile, save, saveAgent, type Config } from "./grants.js"
 import {
   accessModes,
   accessMode,
-  descriptions,
-  displayCalendar,
+  accessChoice,
+  accessLabel,
   grantAccess,
-  newOrExisting,
   publicGrant,
-  removeProfile,
-  save,
-  saveAgent,
-  text,
-  type Config,
-} from "./grants.js"
+} from "./access.js"
+import { displayCalendar, text } from "./render.js"
 
 async function chooseGrants(
   items: readonly Calendar[],
@@ -28,6 +25,9 @@ async function chooseGrants(
     (a, b) => (a.account ?? "").localeCompare(b.account ?? "") || a.name.localeCompare(b.name),
   )
   if (!calendars.length) throw new ClientError("No calendars available.", 4)
+  const previousByRef = new Map<string, Grant>()
+  for (const grant of previous)
+    if (!previousByRef.has(grant.ref)) previousByRef.set(grant.ref, grant)
   let selection = calendars
   if (adding) {
     console.error(
@@ -42,7 +42,7 @@ async function chooseGrants(
           title: displayCalendar(c),
           description: "Space to toggle",
           value: c,
-          selected: previous.some((g) => g.ref === c.ref),
+          selected: previousByRef.has(c.ref),
         })),
         min: previous.length ? 0 : 1,
         maxPerPage: Math.max(3, Math.min(12, (process.stderr.rows || 24) - 5)),
@@ -52,10 +52,12 @@ async function chooseGrants(
       }),
     )
   }
+  const aliases = new Set(adding ? previous.map((g) => g.alias) : [])
   const grants: Grant[] = []
+  const review: string[] = []
   for (const [step, calendar] of selection.entries()) {
     const { name, ref } = calendar
-    const old = previous.find((g) => g.ref === ref)
+    const old = previousByRef.get(ref)
     console.error(
       "\nCalendar " + (step + 1) + " of " + selection.length + " · " + displayCalendar(calendar),
     )
@@ -63,11 +65,9 @@ async function chooseGrants(
       Prompt.Select({
         message: "Choose access",
         choices: [
-          { title: "Off", value: null, description: "Skip this calendar" },
+          accessChoice(null),
           ...accessModes.map((value) => ({
-            title: value[0].toUpperCase() + value.slice(1),
-            value,
-            description: descriptions[value],
+            ...accessChoice(value),
             selected: !!old && accessMode(old) === value,
           })),
         ],
@@ -80,45 +80,37 @@ async function chooseGrants(
       alias =
         (await ask("Visible alias" + (fallback ? " [" + text(fallback) + "]" : "") + ":")) ||
         fallback
-      if (
-        alias &&
-        text(alias) === alias &&
-        !grants.some((g) => g.alias === alias) &&
-        !(adding && previous.some((g) => g.alias === alias))
-      )
-        break
+      if (alias && text(alias) === alias && !aliases.has(alias)) break
       console.error("Choose a unique, nonempty alias.")
     } while (true)
-    grants.push({
-      ref,
-      alias,
-      id: old?.id ?? "cal_" + randomUUID(),
-      ...grantAccess(mode),
-    })
+    aliases.add(alias)
+    const grant = { ref, alias, id: old?.id ?? "cal_" + randomUUID(), ...grantAccess(mode) }
+    grants.push(grant)
+    review.push(reviewChange(displayCalendar(calendar), grant, old))
   }
   if (!grants.length && (adding || !previous.length)) return
   console.error("Read-only access for " + text(label))
-  for (const g of grants) {
-    const item = calendars.find((c) => c.ref === g.ref)!
-    const old = previous.find((entry) => entry.ref === g.ref)
-    const name = displayCalendar(item)
-    const current = reviewGrant(g, name)
-    if (!old) console.error("Add · " + name + " · " + current)
-    else if (old.alias !== g.alias || accessMode(old) !== accessMode(g))
-      console.error("Change · " + name + " · " + reviewGrant(old, name) + " → " + current)
-    else console.error("Keep · " + name + " · " + current)
-  }
-  if (!adding)
+  for (const line of review) console.error(line)
+  if (!adding) {
+    const kept = new Set(grants.map((g) => g.ref))
     for (const old of previous)
-      if (!grants.some((g) => g.ref === old.ref)) console.error("Remove · " + reviewGrant(old))
+      if (!kept.has(old.ref)) console.error("Remove · " + reviewGrant(old))
+  }
   if (!grants.length) return grants
   if (await confirm("Save these permissions?")) return adding ? [...previous, ...grants] : grants
 }
 
+function reviewChange(name: string, grant: Grant, old?: Grant) {
+  const current = reviewGrant(grant, name)
+  if (!old) return "Add · " + name + " · " + current
+  if (old.alias !== grant.alias || accessMode(old) !== accessMode(grant))
+    return "Change · " + name + " · " + reviewGrant(old, name) + " → " + current
+  return "Keep · " + name + " · " + current
+}
+
 function reviewGrant(g: Grant, name?: string) {
-  const mode = accessMode(g)
   const alias = name === text(g.alias) ? "" : text(g.alias) + " · "
-  return alias + mode[0].toUpperCase() + mode.slice(1) + " — " + accessLabel(g)
+  return alias + accessLabel(accessMode(g))
 }
 
 async function revokeProfile(config: Config, label: string) {
@@ -130,11 +122,7 @@ async function revokeProfile(config: Config, label: string) {
   return 0
 }
 
-export async function administer(
-  args: string[],
-  inventory: (config: Config) => Promise<readonly Calendar[]>,
-  subscription?: string,
-) {
+export async function administer(args: string[], subscription?: string) {
   const [cmd, action, name] = args
   const config = newOrExisting()
   if ((cmd === "pause" || cmd === "resume") && args.length === 1) {
@@ -221,9 +209,6 @@ export async function administer(
   return 0
 }
 
-function accessLabel(g: Pick<Grant, "locations" | "access" | "details">) {
-  return descriptions[accessMode(g)]
-}
 export function inspectProfiles(args: string[], json: boolean) {
   const config = newOrExisting()
   const [, action, name] = args
@@ -256,7 +241,8 @@ export function inspectProfiles(args: string[], json: boolean) {
           (p.grants.length === 1 ? "" : "s"),
       )
       if (inspect)
-        for (const g of p.grants) console.log("  " + text(g.alias) + "  ·  " + accessLabel(g))
+        for (const g of p.grants)
+          console.log("  " + text(g.alias) + "  ·  " + accessChoice(accessMode(g)).description)
     }
   }
   return 0

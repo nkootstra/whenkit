@@ -149,3 +149,107 @@ test("agents can request JSON before the command or after its options", () => {
   }
   assert.deepEqual(readdirSync(HOME), [])
 })
+
+test("fixed UTC offsets are rejected before asking for calendar access", () => {
+  const result = run("today", "--tz", "+02:00", "--json")
+  assert.equal(result.status, 2, result.stderr)
+  assert.equal(JSON.parse(result.stderr).error.code, "invalid_timezone")
+  assert.deepEqual(readdirSync(HOME), [])
+})
+
+test("read help shows only the flags accepted by each command", () => {
+  const dates = "[--tz ZONE] [--calendars ID,ID] [--json]"
+  const hours = "[--tomorrow] [--between HH:MM-HH:MM] " + dates
+  for (const [command, options] of Object.entries({
+    calendars: "[--json]",
+    today: dates,
+    tomorrow: dates,
+    next: dates,
+    week: dates,
+    busy: hours,
+    free: "--duration TIME [--buffer TIME] " + hours,
+  })) {
+    const { usage } = JSON.parse(run("help", command, "--json").stdout)
+    assert.equal(usage, "whenkit " + command + " " + options)
+  }
+  for (const args of [
+    ["calendars", "--tz", "UTC"],
+    ["today", "--tomorrow"],
+    ["week", "--between", "08:00-17:00"],
+    ["busy", "--duration", "1h"],
+    ["next", "--buffer", "10m"],
+  ]) {
+    const result = run(...args, "--json")
+    assert.equal(result.status, 2)
+    assert.equal(JSON.parse(result.stderr).error.code, "invalid_arguments")
+  }
+})
+
+test("client credentials block all owner command groups before setup", () => {
+  for (const command of [
+    "setup",
+    "agent",
+    "connections",
+    "connect",
+    "disconnect",
+    "auth",
+    "probe",
+    "pause",
+    "resume",
+    "serve",
+    "mcp install",
+  ]) {
+    const result = spawnSync(process.execPath, ["dist/cli.js", ...command.split(" "), "--json"], {
+      env: { ...coverage, HOME, WHENKIT_TOKEN_FILE: "missing" },
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    assert.equal(result.status, 3, command)
+    assert.equal(JSON.parse(result.stderr).error.code, "owner_only", command)
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})
+
+test("JSON between command and action works like trailing JSON", () => {
+  for (const [command, ...args] of [
+    ["agent", "list"],
+    ["mcp", "install", "planner", "--dry-run"],
+    ["agent", "add", "planner", "--dry-run"],
+  ]) {
+    const result = run(command, "--json", ...args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout), JSON.parse(run(command, ...args, "--json").stdout))
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})
+
+test("repeated JSON flags are rejected before setup or profile access", () => {
+  for (const args of [
+    ["status", "--json", "--json"],
+    ["--json", "setup", "--dry-run", "--json"],
+    ["agent", "--json", "list", "--json"],
+  ]) {
+    const result = run(...args)
+    assert.equal(result.status, 2, args.join(" "))
+    assert.equal(result.stdout, "")
+    assert.equal(JSON.parse(result.stderr).error.code, "invalid_arguments")
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})
+
+test("explicit help rejects unknown topics without echoing private arguments", () => {
+  for (const path of [
+    ["agent", "unknown"],
+    ["mcp", "install", "extra"],
+    ["connect", "https://example.org/private"],
+  ]) {
+    const result = run("help", ...path, "--json")
+    assert.equal(result.status, 2)
+    assert.equal(result.stdout, "")
+    assert.equal(JSON.parse(result.stderr).error.code, "unknown_command")
+    assert.doesNotMatch(result.stderr, /example.org/)
+  }
+  const example = run("free", "--duration", "1h", "--help", "--json")
+  assert.equal(example.status, 0)
+  assert.match(JSON.parse(example.stdout).usage, /^whenkit free /)
+})

@@ -9,6 +9,7 @@ import { Effect, ManagedRuntime } from "effect"
 test("the adapter enforces grants and revocation on an open reader connection", async (t) => {
   const key = { source: "work", calendar: "c" }
   const meeting = { start: 0, end: 1000, blocksTime: true }
+  let corrupt = false
   let response = { status: "ok", calendars: [{ name: "Office", account: "Work", key }] }
   const requests = []
   const peers = []
@@ -20,7 +21,9 @@ test("the adapter enforces grants and revocation on an open reader connection", 
       createInterface({ input: peer }).on("line", (line) => {
         const request = JSON.parse(line)
         requests.push(request)
-        peer.write(JSON.stringify({ v: 1, id: request.id, ...response }) + "\n")
+        const frame = Buffer.from(JSON.stringify({ v: 1, id: request.id, ...response }) + "\n")
+        if (corrupt) frame[frame.indexOf("Office")] = 0xff
+        peer.write(frame)
       })
     }
     rest.at(-1)(null, "")
@@ -43,6 +46,8 @@ test("the adapter enforces grants and revocation on an open reader connection", 
   assert.deepEqual(await runtime.runPromise(query), response.results)
   assert.deepEqual(requests[1].selections, [{ id: "a", key, agenda: false, locations: false }])
   for (const invalid of [
+    { ...batch(meeting), calendars: [] },
+    batch({ ...meeting, startDate: "2026-01-02", endDate: "2026-01-03" }),
     batch({ ...meeting, details: { notes: "Private" } }),
     batch({ ...meeting, title: "Private" }),
     batch({ ...meeting, location: "Office" }),
@@ -62,4 +67,11 @@ test("the adapter enforces grants and revocation on an open reader connection", 
     assert.equal((await runtime.runPromise(Effect.flip(pair))).code, "coverage_incomplete")
   }
   assert.equal(peers.length, 1)
+  response = { status: "ok", calendars: [{ name: "Office", account: "Work", key }] }
+  corrupt = true
+  const error = await runtime.runPromise(Effect.flip(reader.inventory))
+  assert.equal(error.code, "coverage_incomplete")
+  corrupt = false
+  assert.deepEqual(await runtime.runPromise(reader.inventory), [calendar])
+  assert.equal(peers.length, 2)
 })

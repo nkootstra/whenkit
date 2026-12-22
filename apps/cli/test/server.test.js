@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto"
 import { Effect } from "effect"
 import { localServer, handler } from "../.test-dist/server.js"
 import { digest } from "../.test-dist/grants.js"
-import { argumentsFor, fetchLocal } from "../.test-dist/client.js"
+import { readInput } from "../.test-dist/reads.js"
 import { Temporal } from "@js-temporal/polyfill"
 
 const token = randomBytes(32).toString("base64url")
@@ -91,13 +91,13 @@ test("local day windows follow the Amsterdam clock", () => {
     ["2027-03-28", 23],
     ["2027-10-31", 25],
   ]) {
-    const { query } = argumentsFor(
+    const { query } = readInput(
       ["today", "--tz", "Europe/Amsterdam"],
       Temporal.Instant.from(date + "T10:00Z"),
     )
     assert.equal(Date.parse(query.get("to")) - Date.parse(query.get("from")), hours * 3600000)
   }
-  assert.throws(() => argumentsFor(["free", "--duration", "0m"]))
+  assert.throws(() => readInput(["free", "--duration", "0m"]))
 })
 
 test("service refuses reads when paused and throttles per token", async (t) => {
@@ -111,19 +111,24 @@ test("service refuses reads when paused and throttles per token", async (t) => {
   assert.ok(limited.headers.has("retry-after"))
 })
 
-test("the built-in client never sends its token to a process occupying the TCP port", async () => {
+test("a missing private socket prevents any client connection or token disclosure", async () => {
   const { spawnSync } = await import("node:child_process")
   const { mkdtempSync, rmdirSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const home = mkdtempSync(join(tmpdir(), "whenkit-"))
   try {
-    const run = spawnSync(process.execPath, ["dist/cli.js", "today"], {
-      env: { ...coverage, HOME: home, WHENKIT_TOKEN: token },
-      encoding: "utf8",
-    })
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "./test/no-client-socket.js", "dist/cli.js", "today"],
+      {
+        env: { ...coverage, HOME: home, WHENKIT_TOKEN: token },
+        encoding: "utf8",
+      },
+    )
     assert.equal(run.status, 4)
     assert.equal(run.stdout, "")
+    assert.match(run.stderr, /Cannot reach the local service/)
     assert.doesNotMatch(run.stderr, new RegExp(token))
   } finally {
     rmdirSync(home)
@@ -185,9 +190,10 @@ test(
       { mode: 0o600 },
     )
     const env = { ...coverage, HOME: home }
-    const args = ["dist/cli.js", "serve"]
+    const args = ["--import", "./test/serve-port.js", "dist/cli.js", "serve"]
     for (const signal of ["SIGINT", "SIGTERM"]) {
-      const child = spawn(process.execPath, args, { env, signal: t.signal })
+      const child = spawn(process.execPath, args, { env })
+      t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true })
       const closed = once(child, "close")
       try {
         const [message] = await once(child.stderr, "data")
@@ -209,7 +215,31 @@ test(
         assert.equal(existsSync(dir + "/whenkit.sock"), false)
       } finally {
         child.kill("SIGKILL")
+        await closed
       }
     }
   },
 )
+
+test("a skipped midnight does not shift adjacent day and week boundaries", () => {
+  const now = Temporal.Instant.from("2018-11-04T12:00Z")
+  for (const [command, start, end] of [
+    ["today", "2018-11-04T03:00:00.000Z", "2018-11-05T02:00:00.000Z"],
+    ["tomorrow", "2018-11-05T02:00:00.000Z", "2018-11-06T02:00:00.000Z"],
+    ["week", "2018-10-29T03:00:00.000Z", "2018-11-05T02:00:00.000Z"],
+    ["next", "2018-11-04T12:00:00.000Z", "2018-11-11T12:00:00.000Z"],
+  ]) {
+    const { query } = readInput([command, "--tz", "America/Sao_Paulo"], now)
+    assert.equal(query.get("from"), start, command)
+    assert.equal(query.get("to"), end, command)
+  }
+})
+
+test("tomorrow selects the next actual day when a zone skips a calendar date", () => {
+  const { query } = readInput(
+    ["tomorrow", "--tz", "Pacific/Apia"],
+    Temporal.Instant.from("2011-12-29T20:00Z"),
+  )
+  assert.equal(query.get("from"), "2011-12-30T10:00:00.000Z")
+  assert.equal(query.get("to"), "2011-12-31T10:00:00.000Z")
+})

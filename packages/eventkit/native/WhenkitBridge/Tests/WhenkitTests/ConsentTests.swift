@@ -25,3 +25,34 @@ import Testing
     #expect(Consent.Access.discover.details.contains("No events"))
     #expect(Consent.Access.agenda.details.contains("No locations"))
 }
+
+@MainActor @Test func existingAuthorizationNeverPromptsAgain() async {
+    for status in ["fullAccess", "denied", "restricted", "unavailable"] {
+        let reply = await Whenkit.authorize(status: { status }, confirm: {
+            Issue.record("Unexpected confirmation")
+            return false
+        }, request: { Issue.record("Unexpected permission request") })
+        #expect(reply.status == status)
+        #expect(reply.counts == nil)
+        #expect(reply.index == nil)
+    }
+}
+
+@MainActor @Test func authorizationNeedsConfirmationAndUsesTheFinalSystemStatus() async {
+    for initial in ["notDetermined", "writeOnly"] {
+        let cancelled = await Whenkit.authorize(status: { initial }, confirm: { false },
+                                                 request: { Issue.record("Request after cancellation") })
+        #expect(cancelled.status == "cancelled")
+        for final in ["fullAccess", "denied"] {
+            var status = initial
+            let reply = await Whenkit.authorize(status: { status }, confirm: { true }) {
+                status = final
+            }
+            #expect(reply.status == final)
+        }
+        let failed = await Whenkit.authorize(status: { initial }, confirm: { true }) {
+            throw ReadFailure.denied
+        }
+        #expect(failed.status == "unavailable")
+    }
+}

@@ -1,11 +1,10 @@
+import { readHelp } from "./reads.js"
+import { accessModes } from "./access.js"
 import pkg from "../package.json" with { type: "json" }
 import { ClientError } from "./errors.js"
 
 export const { version } = pkg
-const requestOptions =
-  "NAME [--calendar ID] [--access busy|agenda|travel|details] [--alias NAME] [--apple] (--dry-run | --request) --json"
-const dates = "[--tz ZONE] [--calendars ID,ID] [--json]"
-const hours = "[--tomorrow] [--between HH:MM-HH:MM]"
+const requestOptions = `NAME [--calendar ID] [--access ${accessModes.join("|")}] [--alias NAME] [--apple] (--dry-run | --request) --json`
 const commands: Record<string, [string, string, string]> = {
   capabilities: [
     "[--json]",
@@ -28,17 +27,7 @@ const commands: Record<string, [string, string, string]> = {
     "Add an iCal URL, connect Apple Calendar or manage calendar access.",
     "setup",
   ],
-  today: [dates, "Show today's schedule.", "today"],
-  tomorrow: [dates, "Show tomorrow's schedule.", "tomorrow --tz Europe/Amsterdam"],
-  next: [dates, "Find the next timed entry in seven days.", "next"],
-  week: [dates, "Show this week from Monday to Sunday.", "week --json"],
-  busy: [hours + " " + dates, "Show occupied times.", "busy --tomorrow"],
-  free: [
-    "--duration TIME [--buffer TIME] " + hours + " " + dates,
-    "Find available time. Use 30m or 1h. Buffer adds space around busy times.",
-    "free --duration 30m --between 09:00-17:00",
-  ],
-  calendars: ["[--json]", "List granted calendar IDs and aliases.", "calendars"],
+  ...readHelp,
   connect: ["apple | ical NAME", "Add a calendar source.", "connect ical Holidays"],
   "connect apple": ["", "Authorize the signed macOS companion.", "connect apple"],
   "connect ical": [
@@ -117,7 +106,8 @@ export function discovery(args: string[], json: boolean) {
   if (!help) return false
   const path = args.slice(cmd === "help" ? 1 : 0).filter((a) => !a.startsWith("-"))
   const key = path.slice(0, 2).join(" ")
-  const name = Object.hasOwn(commands, key) ? key : path[0]
+  // Explicit help names a topic. Inline --help can follow command arguments.
+  const name = cmd === "help" ? path.join(" ") : Object.hasOwn(commands, key) ? key : path[0]
   if (!name) {
     const list = roots.map((name) => ({ name, description: commands[name][1] }))
     console.log(

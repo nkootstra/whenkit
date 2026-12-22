@@ -113,17 +113,21 @@ export function argumentsFor(
       "whenkit today --tz Europe/Amsterdam",
     )
   }
-  let from = local.startOfDay()
-  if (values.tomorrow || command === "tomorrow") from = from.add({ days: 1 })
-  if (command === "week") from = from.subtract({ days: from.dayOfWeek - 1 })
-  if (command === "next") from = local
-  let to = from.add({ days: command === "week" || command === "next" ? 7 : 1 })
+  let date = local.toPlainDate()
+  if (values.tomorrow || command === "tomorrow") date = date.add({ days: 1 })
+  if (command === "week") date = date.subtract({ days: date.dayOfWeek - 1 })
+  // Resolve each boundary independently because a local day can start after midnight.
+  let from = command === "next" ? local : date.toZonedDateTime(tz)
+  let to =
+    command === "next"
+      ? local.add({ days: 7 })
+      : date.add({ days: command === "week" ? 7 : 1 }).toZonedDateTime(tz)
   if (values.between !== undefined) {
     try {
       const match = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(values.between)
       if (!match) invalid()
       const time = (t: string) =>
-        from.toPlainDate().toPlainDateTime(t).toZonedDateTime(tz, { disambiguation: "reject" })
+        date.toPlainDateTime(t).toZonedDateTime(tz, { disambiguation: "reject" })
       to = time(match[2])
       from = time(match[1])
       if (from.epochMilliseconds >= to.epochMilliseconds) invalid()

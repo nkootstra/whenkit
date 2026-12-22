@@ -213,3 +213,17 @@ test(
     }
   },
 )
+
+test("a skipped midnight does not shift adjacent day and week boundaries", () => {
+  const now = Temporal.Instant.from("2018-11-04T12:00Z")
+  for (const [command, start, end] of [
+    ["today", "2018-11-04T03:00:00.000Z", "2018-11-05T02:00:00.000Z"],
+    ["tomorrow", "2018-11-05T02:00:00.000Z", "2018-11-06T02:00:00.000Z"],
+    ["week", "2018-10-29T03:00:00.000Z", "2018-11-05T02:00:00.000Z"],
+    ["next", "2018-11-04T12:00:00.000Z", "2018-11-11T12:00:00.000Z"],
+  ]) {
+    const { query } = argumentsFor([command, "--tz", "America/Sao_Paulo"], now)
+    assert.equal(query.get("from"), start, command)
+    assert.equal(query.get("to"), end, command)
+  }
+})

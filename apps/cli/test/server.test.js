@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto"
 import { Effect } from "effect"
 import { localServer, handler } from "../.test-dist/server.js"
 import { digest } from "../.test-dist/grants.js"
-import { argumentsFor, fetchLocal } from "../.test-dist/client.js"
+import { argumentsFor } from "../.test-dist/client.js"
 import { Temporal } from "@js-temporal/polyfill"
 
 const token = randomBytes(32).toString("base64url")
@@ -111,19 +111,24 @@ test("service refuses reads when paused and throttles per token", async (t) => {
   assert.ok(limited.headers.has("retry-after"))
 })
 
-test("the built-in client never sends its token to a process occupying the TCP port", async () => {
+test("a missing private socket prevents any client connection or token disclosure", async () => {
   const { spawnSync } = await import("node:child_process")
   const { mkdtempSync, rmdirSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const home = mkdtempSync(join(tmpdir(), "whenkit-"))
   try {
-    const run = spawnSync(process.execPath, ["dist/cli.js", "today"], {
-      env: { ...coverage, HOME: home, WHENKIT_TOKEN: token },
-      encoding: "utf8",
-    })
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "./test/no-client-socket.js", "dist/cli.js", "today"],
+      {
+        env: { ...coverage, HOME: home, WHENKIT_TOKEN: token },
+        encoding: "utf8",
+      },
+    )
     assert.equal(run.status, 4)
     assert.equal(run.stdout, "")
+    assert.match(run.stderr, /Cannot reach the local service/)
     assert.doesNotMatch(run.stderr, new RegExp(token))
   } finally {
     rmdirSync(home)
@@ -185,9 +190,10 @@ test(
       { mode: 0o600 },
     )
     const env = { ...coverage, HOME: home }
-    const args = ["dist/cli.js", "serve"]
+    const args = ["--import", "./test/serve-port.js", "dist/cli.js", "serve"]
     for (const signal of ["SIGINT", "SIGTERM"]) {
-      const child = spawn(process.execPath, args, { env, signal: t.signal })
+      const child = spawn(process.execPath, args, { env })
+      t.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true })
       const closed = once(child, "close")
       try {
         const [message] = await once(child.stderr, "data")
@@ -209,6 +215,7 @@ test(
         assert.equal(existsSync(dir + "/whenkit.sock"), false)
       } finally {
         child.kill("SIGKILL")
+        await closed
       }
     }
   },

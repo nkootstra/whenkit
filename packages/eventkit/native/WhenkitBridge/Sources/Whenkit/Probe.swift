@@ -6,14 +6,14 @@ struct CalendarKey: Hashable, Codable {
     let calendar: String
 }
 
-enum ReadFailure: Error { case incomplete }
+enum ReadFailure: Error { case incomplete, denied }
 
 func readCounts<T>(_ keys: [CalendarKey], from available: [CalendarKey: T],
-                   count: (T) -> Int) throws -> [Int] {
+                   count: (T) throws -> Int) throws -> [Int] {
     guard keys.count == 2, keys[0] != keys[1],
           let first = available[keys[0]], let second = available[keys[1]]
     else { throw ReadFailure.incomplete }
-    return [count(first), count(second)]
+    return try [count(first), count(second)]
 }
 
 extension EKCalendar {
@@ -92,23 +92,26 @@ struct Whenkit {
               let end = clock.date(byAdding: .day, value: 1, to: start)
         else { return Reply(status: "unavailable") }
 
+        guard authorization() == "fullAccess" else { return Reply(status: "denied") }
         var available = [CalendarKey: EKCalendar]()
         for calendar in store.calendars(for: .event) {
             guard available.updateValue(calendar, forKey: calendar.key) == nil else {
                 return Reply(status: "incomplete")
             }
         }
-        guard authorization() == "fullAccess" else { return Reply(status: "denied") }
         do {
             let counts = try readCounts(keys, from: available) { calendar in
+                guard authorization() == "fullAccess" else { throw ReadFailure.denied }
                 let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
                 return store.events(matching: predicate).count
             }
+            guard authorization() == "fullAccess" else { return Reply(status: "denied") }
             guard keys.allSatisfy({ store.calendar(withIdentifier: $0.calendar)?.key == $0 })
             else { return Reply(status: "incomplete") }
             guard authorization() == "fullAccess" else { return Reply(status: "denied") }
             return Reply(status: "fullAccess", counts: counts)
-        } catch { return Reply(status: "incomplete") }
+        } catch ReadFailure.denied { return Reply(status: "denied") }
+        catch { return Reply(status: "incomplete") }
     }
 
     @MainActor static func select(_ calendars: [EKCalendar]) -> [CalendarKey]? {

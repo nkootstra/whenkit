@@ -20,6 +20,12 @@ private final class TestStore: EKEventStore {
     var inventories = 0
     var resets = 0
     var reads = 0
+    var windows = [DateInterval]()
+    override func predicateForEvents(withStart startDate: Date, end endDate: Date,
+                                     calendars: [EKCalendar]?) -> NSPredicate {
+        windows.append(DateInterval(start: startDate, end: endDate))
+        return NSPredicate(value: true)
+    }
     var removed = false
     var items = [EKEvent]()
 
@@ -204,4 +210,24 @@ private final class TestStore: EKEventStore {
     let missing = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: { _ in pair })
     #expect(missing.status == "incomplete")
     #expect(missing.counts == nil)
+}
+
+@MainActor @Test func probeStopsAsSoonAsAccessIsRevoked() {
+    for after in [0, 1, 2] {
+        let store = TestStore()
+        let other = EKCalendar(for: .event, eventStore: store)
+        other.source = TestSource()
+        store.extra = [other]
+        var picked = false
+        let reply = Whenkit.probe(store: store, authorization: {
+            picked && store.reads >= after ? "denied" : "fullAccess"
+        }, select: { calendars in
+            picked = true
+            return calendars.map(\.key)
+        })
+        #expect(reply.status == "denied")
+        #expect(reply.counts == nil)
+        #expect(store.reads == after)
+        #expect(store.inventories == (after == 0 ? 1 : 2))
+    }
 }

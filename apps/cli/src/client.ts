@@ -114,8 +114,8 @@ export function argumentsFor(
       "whenkit today --tz Europe/Amsterdam",
     )
   }
-  let date = local.toPlainDate()
-  if (values.tomorrow || command === "tomorrow") date = date.add({ days: 1 })
+  const tomorrow = values.tomorrow || command === "tomorrow"
+  let date = (tomorrow ? local.add({ days: 1 }) : local).toPlainDate()
   if (command === "week") date = date.subtract({ days: date.dayOfWeek - 1 })
   // Resolve each boundary independently because a local day can start after midnight.
   let from = command === "next" ? local : date.toZonedDateTime(tz)

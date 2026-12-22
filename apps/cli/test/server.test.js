@@ -227,3 +227,12 @@ test("a skipped midnight does not shift adjacent day and week boundaries", () =>
     assert.equal(query.get("to"), end, command)
   }
 })
+
+test("tomorrow selects the next actual day when a zone skips a calendar date", () => {
+  const { query } = argumentsFor(
+    ["tomorrow", "--tz", "Pacific/Apia"],
+    Temporal.Instant.from("2011-12-29T20:00Z"),
+  )
+  assert.equal(query.get("from"), "2011-12-30T10:00:00.000Z")
+  assert.equal(query.get("to"), "2011-12-31T10:00:00.000Z")
+})

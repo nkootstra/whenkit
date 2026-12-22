@@ -250,3 +250,30 @@ private final class TestStore: EKEventStore {
         #expect(iso.string(from: window.end) == "2018-11-05T02:00:00Z")
     }
 }
+
+@Test func readerRejectsDuplicateIDsAndStopsBetweenCalendarsOnRevocation() throws {
+    let store = TestStore()
+    let other = EKCalendar(for: .event, eventStore: store)
+    other.source = TestSource()
+    store.extra = [other]
+    func request(_ id: String) throws -> Data {
+        let selections: [[String: Any]] = zip([store.work, other], ["a", id]).map { calendar, label in
+            ["id": label, "agenda": false, "locations": false,
+             "key": ["source": "test", "calendar": calendar.calendarIdentifier]]
+        }
+        return try JSONSerialization.data(withJSONObject: [
+            "v": 1, "id": "test", "op": "query", "from": 0, "to": 180000, "selections": selections
+        ])
+    }
+    let invalid = try readerReply(request("a"), store: store, access: { "fullAccess" })
+    #expect(try JSONSerialization.jsonObject(with: invalid) as? NSDictionary ==
+            ["v": 1, "id": "test", "status": "incomplete"] as NSDictionary)
+    #expect(store.reads == 0)
+    store.reads = 0
+    let revoked = try readerReply(request("b"), store: store) {
+        store.reads == 0 ? "fullAccess" : "denied"
+    }
+    #expect(try JSONSerialization.jsonObject(with: revoked) as? NSDictionary ==
+            ["v": 1, "id": "test", "status": "denied"] as NSDictionary)
+    #expect(store.reads == 1)
+}

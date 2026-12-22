@@ -1,5 +1,5 @@
 import type { Endpoint } from "./protocol.js"
-import { ClientError } from "./client.js"
+import { ClientError } from "./errors.js"
 import { load, newOrExisting, credentialProfile } from "./grants.js"
 import { runWithProviders } from "./providers.js"
 import { readProfile } from "./server.js"

@@ -5,11 +5,12 @@ import { runWithProviders } from "./providers.js"
 import { administer, inspectProfiles } from "./profiles.js"
 import { newOrExisting } from "./grants.js"
 import { accessModes, accessQuestion } from "./access.js"
-import { client, ClientError, readInput, fetchLocal } from "./client.js"
+import { calendarTools } from "./protocol.js"
+import { client, readInput, fetchLocal } from "./client.js"
 import { listen } from "./server.js"
 
 import { discovery, version } from "./help.js"
-import { report } from "./errors.js"
+import { ClientError, report } from "./errors.js"
 import { directRead } from "./direct.js"
 import { requestAccess } from "./onboarding.js"
 
@@ -45,7 +46,7 @@ async function main(args: string[], json: boolean) {
         access: accessModes,
         accessQuestion,
         readOnly: true,
-        tools: ["list_calendars", "list_events", "get_busy_intervals", "find_free_time"],
+        tools: calendarTools.map((tool) => tool.name),
         onboarding: ["status", "setup --dry-run", "discover", "agent add", "mcp install", "doctor"],
       }),
     )

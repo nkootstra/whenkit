@@ -6,7 +6,6 @@ import { clientSocket } from "./grants.js"
 import { accessMode } from "./access.js"
 
 import { ClientError } from "./errors.js"
-export { ClientError } from "./errors.js"
 import { render, text } from "./render.js"
 export async function fetchLocal(
   token: string | undefined,

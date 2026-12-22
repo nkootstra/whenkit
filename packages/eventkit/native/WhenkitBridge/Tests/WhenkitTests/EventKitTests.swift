@@ -42,6 +42,14 @@ private final class TestStore: EKEventStore {
         return items
     }
 
+    @discardableResult
+    func addCalendar() -> EKCalendar {
+        let calendar = EKCalendar(for: .event, eventStore: self)
+        calendar.source = TestSource()
+        extra.append(calendar)
+        return calendar
+    }
+
     func addMeeting() {
         let event = EKEvent(eventStore: self)
         event.calendar = work
@@ -192,9 +200,7 @@ private final class TestStore: EKEventStore {
 
 @MainActor @Test func probeHandlesCancellationInvalidSelectionAndDisappearance() {
     let store = TestStore()
-    let other = EKCalendar(for: .event, eventStore: store)
-    other.source = TestSource()
-    store.extra = [other]
+    let other = store.addCalendar()
     let cancelled = Whenkit.probe(store: store, authorization: { "fullAccess" }, select: { _ in nil })
     #expect(cancelled.status == "cancelled")
     let duplicate = Whenkit.probe(store: store, authorization: { "fullAccess" },
@@ -215,9 +221,7 @@ private final class TestStore: EKEventStore {
 @MainActor @Test func probeStopsAsSoonAsAccessIsRevoked() {
     for after in [0, 1, 2] {
         let store = TestStore()
-        let other = EKCalendar(for: .event, eventStore: store)
-        other.source = TestSource()
-        store.extra = [other]
+        store.addCalendar()
         var picked = false
         let reply = Whenkit.probe(store: store, authorization: {
             picked && store.reads >= after ? "denied" : "fullAccess"
@@ -234,9 +238,7 @@ private final class TestStore: EKEventStore {
 
 @MainActor @Test func probeResolvesTheEndOfTomorrowAfterASkippedMidnight() throws {
     let store = TestStore()
-    let other = EKCalendar(for: .event, eventStore: store)
-    other.source = TestSource()
-    store.extra = [other]
+    store.addCalendar()
     var clock = Calendar(identifier: .gregorian)
     clock.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
     let iso = ISO8601DateFormatter()
@@ -253,9 +255,7 @@ private final class TestStore: EKEventStore {
 
 @Test func readerRejectsDuplicateIDsAndStopsBetweenCalendarsOnRevocation() throws {
     let store = TestStore()
-    let other = EKCalendar(for: .event, eventStore: store)
-    other.source = TestSource()
-    store.extra = [other]
+    let other = store.addCalendar()
     func request(_ id: String) throws -> Data {
         let selections: [[String: Any]] = zip([store.work, other], ["a", id]).map { calendar, label in
             ["id": label, "agenda": false, "locations": false,
@@ -269,11 +269,24 @@ private final class TestStore: EKEventStore {
     #expect(try JSONSerialization.jsonObject(with: invalid) as? NSDictionary ==
             ["v": 1, "id": "test", "status": "incomplete"] as NSDictionary)
     #expect(store.reads == 0)
-    store.reads = 0
     let revoked = try readerReply(request("b"), store: store) {
         store.reads == 0 ? "fullAccess" : "denied"
     }
     #expect(try JSONSerialization.jsonObject(with: revoked) as? NSDictionary ==
             ["v": 1, "id": "test", "status": "denied"] as NSDictionary)
     #expect(store.reads == 1)
+}
+
+@MainActor @Test func ambiguousCalendarKeysPreventBothReads() throws {
+    let store = TestStore()
+    let other = store.addCalendar()
+    store.extra.append(store.work)
+    let query = try store.reply()
+    #expect(query["status"] as? String == "incomplete")
+    #expect(query["results"] == nil)
+    let probe = Whenkit.probe(store: store, authorization: { "fullAccess" },
+                              select: { _ in [store.work.key, other.key] })
+    #expect(probe.status == "incomplete")
+    #expect(probe.counts == nil)
+    #expect(store.reads == 0)
 }

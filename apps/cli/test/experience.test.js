@@ -253,3 +253,16 @@ test("explicit help rejects unknown topics without echoing private arguments", (
   assert.equal(example.status, 0)
   assert.match(JSON.parse(example.stdout).usage, /^whenkit free /)
 })
+
+test("offline discovery works without loading the calendar runtime", () => {
+  for (const command of [["--version"], ["free", "--help"], ["capabilities", "--json"]]) {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "./test/offline-imports.js", "dist/cli.js", ...command],
+      { env: { ...coverage, HOME }, encoding: "utf8", timeout: 5000 },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(result.stdout.trim())
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})

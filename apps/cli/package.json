@@ -16,12 +16,13 @@
   },
   "files": [
     "dist/cli.js",
+    "dist/chunk-*.js",
     "dist/Whenkit.app",
     "dist/worker.js",
     "dist/skills/whenkit"
   ],
   "scripts": {
-    "build": "tsc --noEmit && esbuild src/cli.ts src/run.ts ../../packages/ical/dist/worker.js --bundle --platform=node --format=esm --target=node22 --outdir=dist --entry-names=[name] --external:ical.js --external:ipaddr.js --external:effect --external:@effect/platform-node-shared --external:zod --external:@js-temporal/polyfill --external:@modelcontextprotocol/sdk && mkdir -p dist/skills && cp -R ../../skills/whenkit dist/skills/",
+    "build": "tsc --noEmit && rm -f dist/chunk-*.js && esbuild --splitting --chunk-names=chunk-[hash] src/cli.ts src/run.ts ../../packages/ical/dist/worker.js --bundle --platform=node --format=esm --target=node22 --outdir=dist --entry-names=[name] --external:ical.js --external:ipaddr.js --external:effect --external:@effect/platform-node-shared --external:zod --external:@js-temporal/polyfill --external:@modelcontextprotocol/sdk && mkdir -p dist/skills && cp -R ../../skills/whenkit dist/skills/",
     "test": "tsc --outDir .test-dist --declaration false && node --test test/*.test.js",
     "package:mac": "bash ../../packages/eventkit/native/build.sh",
     "test:package": "bash test/package.sh"

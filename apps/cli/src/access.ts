@@ -1,5 +1,6 @@
 import type { Grant } from "@whenkit/core"
 
+export const nativeApproval = process.platform === "darwin" && process.arch === "arm64"
 export const accessModes = ["busy", "agenda", "travel", "details"] as const
 export type AccessMode = (typeof accessModes)[number]
 const descriptions = {

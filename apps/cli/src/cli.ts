@@ -6,11 +6,12 @@ import { administer, inspectProfiles } from "./profiles.js"
 import { newOrExisting } from "./grants.js"
 import { accessModes, accessQuestion } from "./access.js"
 import { calendarTools } from "./protocol.js"
-import { client, readInput, fetchLocal } from "./client.js"
+import { readInput, isReadCommand } from "./reads.js"
+import { client, fetchLocal } from "./client.js"
 import { listen } from "./server.js"
 
 import { discovery, version } from "./help.js"
-import { ClientError, report } from "./errors.js"
+import { ClientError, invalidOptions, report } from "./errors.js"
 import { directRead } from "./direct.js"
 import { requestAccess } from "./onboarding.js"
 
@@ -97,24 +98,16 @@ async function main(args: string[], json: boolean) {
     }
     return 0
   }
-  if (
-    scoped &&
-    ((cmd === "mcp" && action === "install") ||
-      [
-        "agent",
-        "discover",
-        "connections",
-        "setup",
-        "connect",
-        "disconnect",
-        "auth",
-        "probe",
-        "doctor",
-        "pause",
-        "resume",
-        "serve",
-      ].includes(cmd))
-  )
+  if (isReadCommand(cmd)) {
+    await client(readInput(args), terminal && process.stdout.isTTY && !scoped ? direct : fetch)
+    return 0
+  }
+  if (cmd === "mcp" && action !== "install") {
+    if (args.length !== 1) throw invalidOptions(cmd)
+    await (await import("./mcp.js")).mcp(fetch)
+    return 0
+  }
+  if (scoped)
     throw new ClientError(
       "This client cannot run owner commands.",
       3,
@@ -178,11 +171,7 @@ async function main(args: string[], json: boolean) {
     return administer(args)
   }
   if (cmd === "serve" && args.length === 1) await serve()
-  else if (cmd === "mcp" && args.length === 1) await (await import("./mcp.js")).mcp(fetch)
-  else {
-    const input = readInput(args)
-    await client(input, terminal && process.stdout.isTTY && !scoped ? direct : fetch)
-  }
+  else throw invalidOptions(cmd)
   return 0
 }
 const args = process.argv.slice(2)

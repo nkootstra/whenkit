@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto"
 import { Effect } from "effect"
 import { localServer, handler } from "../.test-dist/server.js"
 import { digest } from "../.test-dist/grants.js"
-import { argumentsFor } from "../.test-dist/client.js"
+import { readInput } from "../.test-dist/reads.js"
 import { Temporal } from "@js-temporal/polyfill"
 
 const token = randomBytes(32).toString("base64url")
@@ -91,13 +91,13 @@ test("local day windows follow the Amsterdam clock", () => {
     ["2027-03-28", 23],
     ["2027-10-31", 25],
   ]) {
-    const { query } = argumentsFor(
+    const { query } = readInput(
       ["today", "--tz", "Europe/Amsterdam"],
       Temporal.Instant.from(date + "T10:00Z"),
     )
     assert.equal(Date.parse(query.get("to")) - Date.parse(query.get("from")), hours * 3600000)
   }
-  assert.throws(() => argumentsFor(["free", "--duration", "0m"]))
+  assert.throws(() => readInput(["free", "--duration", "0m"]))
 })
 
 test("service refuses reads when paused and throttles per token", async (t) => {
@@ -229,14 +229,14 @@ test("a skipped midnight does not shift adjacent day and week boundaries", () =>
     ["week", "2018-10-29T03:00:00.000Z", "2018-11-05T02:00:00.000Z"],
     ["next", "2018-11-04T12:00:00.000Z", "2018-11-11T12:00:00.000Z"],
   ]) {
-    const { query } = argumentsFor([command, "--tz", "America/Sao_Paulo"], now)
+    const { query } = readInput([command, "--tz", "America/Sao_Paulo"], now)
     assert.equal(query.get("from"), start, command)
     assert.equal(query.get("to"), end, command)
   }
 })
 
 test("tomorrow selects the next actual day when a zone skips a calendar date", () => {
-  const { query } = argumentsFor(
+  const { query } = readInput(
     ["tomorrow", "--tz", "Pacific/Apia"],
     Temporal.Instant.from("2011-12-29T20:00Z"),
   )

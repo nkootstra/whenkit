@@ -1,11 +1,10 @@
+import { readHelp } from "./reads.js"
 import { accessModes } from "./access.js"
 import pkg from "../package.json" with { type: "json" }
 import { ClientError } from "./errors.js"
 
 export const { version } = pkg
 const requestOptions = `NAME [--calendar ID] [--access ${accessModes.join("|")}] [--alias NAME] [--apple] (--dry-run | --request) --json`
-const dates = "[--tz ZONE] [--calendars ID,ID] [--json]"
-const hours = "[--tomorrow] [--between HH:MM-HH:MM]"
 const commands: Record<string, [string, string, string]> = {
   capabilities: [
     "[--json]",
@@ -28,17 +27,7 @@ const commands: Record<string, [string, string, string]> = {
     "Add an iCal URL, connect Apple Calendar or manage calendar access.",
     "setup",
   ],
-  today: [dates, "Show today's schedule.", "today"],
-  tomorrow: [dates, "Show tomorrow's schedule.", "tomorrow --tz Europe/Amsterdam"],
-  next: [dates, "Find the next timed entry in seven days.", "next"],
-  week: [dates, "Show this week from Monday to Sunday.", "week --json"],
-  busy: [hours + " " + dates, "Show occupied times.", "busy --tomorrow"],
-  free: [
-    "--duration TIME [--buffer TIME] " + hours + " " + dates,
-    "Find available time. Use 30m or 1h. Buffer adds space around busy times.",
-    "free --duration 30m --between 09:00-17:00",
-  ],
-  calendars: ["[--json]", "List granted calendar IDs and aliases.", "calendars"],
+  ...readHelp,
   connect: ["apple | ical NAME", "Add a calendar source.", "connect ical Holidays"],
   "connect apple": ["", "Authorize the signed macOS companion.", "connect apple"],
   "connect ical": [

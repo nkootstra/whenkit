@@ -4,6 +4,7 @@ import childProcess from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import { connect } from "node:net"
 import { once } from "node:events"
+import { createInterface } from "node:readline"
 import { Effect, ManagedRuntime } from "effect"
 import { CalendarReader } from "@whenkit/core"
 
@@ -14,15 +15,14 @@ test(
     const first = Promise.withResolvers()
     const requests = []
     const peers = []
-    // Replace only macOS launch and verification. Use real local sockets and Effect layers.
     const original = childProcess.execFile
     childProcess.execFile = (command, args, ...rest) => {
       const done = rest.at(-1)
       if (command === "/usr/bin/open") {
         const socket = connect(args.at(-1))
         peers.push(socket)
-        socket.on("data", (chunk) => {
-          const { id, op } = JSON.parse(chunk.toString())
+        createInterface({ input: socket }).on("line", (line) => {
+          const { id, op } = JSON.parse(line)
           requests.push(op)
           const reply = () =>
             socket.write(JSON.stringify({ v: 1, id, status: "ok", calendars: [] }) + "\n")

@@ -106,7 +106,8 @@ export function discovery(args: string[], json: boolean) {
   if (!help) return false
   const path = args.slice(cmd === "help" ? 1 : 0).filter((a) => !a.startsWith("-"))
   const key = path.slice(0, 2).join(" ")
-  const name = Object.hasOwn(commands, key) ? key : path[0]
+  // Explicit help names a topic. Inline --help can follow command arguments.
+  const name = cmd === "help" ? path.join(" ") : Object.hasOwn(commands, key) ? key : path[0]
   if (!name) {
     const list = roots.map((name) => ({ name, description: commands[name][1] }))
     console.log(

@@ -236,3 +236,20 @@ test("repeated JSON flags are rejected before setup or profile access", () => {
   }
   assert.deepEqual(readdirSync(HOME), [])
 })
+
+test("explicit help rejects unknown topics without echoing private arguments", () => {
+  for (const path of [
+    ["agent", "unknown"],
+    ["mcp", "install", "extra"],
+    ["connect", "https://example.org/private"],
+  ]) {
+    const result = run("help", ...path, "--json")
+    assert.equal(result.status, 2)
+    assert.equal(result.stdout, "")
+    assert.equal(JSON.parse(result.stderr).error.code, "unknown_command")
+    assert.doesNotMatch(result.stderr, /example.org/)
+  }
+  const example = run("free", "--duration", "1h", "--help", "--json")
+  assert.equal(example.status, 0)
+  assert.match(JSON.parse(example.stdout).usage, /^whenkit free /)
+})

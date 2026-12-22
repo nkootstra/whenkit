@@ -46,6 +46,8 @@ test("the adapter enforces grants and revocation on an open reader connection", 
   assert.deepEqual(await runtime.runPromise(query), response.results)
   assert.deepEqual(requests[1].selections, [{ id: "a", key, agenda: false, locations: false }])
   for (const invalid of [
+    { ...batch(meeting), calendars: [] },
+    batch({ ...meeting, startDate: "2026-01-02", endDate: "2026-01-03" }),
     batch({ ...meeting, details: { notes: "Private" } }),
     batch({ ...meeting, title: "Private" }),
     batch({ ...meeting, location: "Office" }),

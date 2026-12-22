@@ -1,11 +1,15 @@
-import { Effect } from "effect"
-import { ClientError, type fetchLocal } from "./client.js"
+import type { Endpoint } from "./protocol.js"
+import { ClientError } from "./client.js"
 import { load, newOrExisting, credentialProfile } from "./grants.js"
-import { providers } from "./providers.js"
+import { runWithProviders } from "./providers.js"
 import { readProfile } from "./server.js"
 
-export const directRead: typeof fetchLocal = async (route, params, signal) => {
-  const file = process.env.WHENKIT_TOKEN_FILE
+export async function directRead(
+  file: string | undefined,
+  route: Endpoint,
+  params: URLSearchParams,
+  signal?: AbortSignal,
+) {
   const config = newOrExisting()
   const profile =
     file !== undefined
@@ -20,9 +24,10 @@ export const directRead: typeof fetchLocal = async (route, params, signal) => {
     )
   if (config.paused)
     throw new ClientError("Calendar reads are paused.", 3, "paused", "whenkit resume")
-  const result = await Effect.runPromise(
-    readProfile(profile, route, params, config.tz).pipe(Effect.provide(providers(config))),
-    { signal },
+  const result = await runWithProviders(
+    config,
+    readProfile(profile, route, params, config.tz),
+    signal,
   )
   if (result.error) {
     if (result.error === "forbidden")

@@ -62,3 +62,8 @@ export const responses = {
   free: z.strictObject({ ...metadata, free: z.array(span) }),
 }
 export type Endpoint = keyof typeof responses
+export type FetchCalendar = (
+  route: Endpoint,
+  query: URLSearchParams,
+  signal?: AbortSignal,
+) => Promise<z.infer<(typeof responses)[Endpoint]>>

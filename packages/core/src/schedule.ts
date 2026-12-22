@@ -7,19 +7,9 @@ interface Span {
   end: number
 }
 
-function merge(spans: Span[]) {
-  const result: Span[] = []
-  for (const span of spans.sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const last = result.at(-1)
-    if (last && last.end >= span.start) last.end = Math.max(last.end, span.end)
-    else result.push(span)
-  }
-  return result
-}
-
 export function project(
   window: Query,
-  grants: Grant[],
+  grants: readonly Grant[],
   records: readonly (Occurrence & { calendarId: string })[],
   now: number,
 ) {
@@ -30,7 +20,7 @@ export function project(
       .toString({ timeZoneName: "never" })
   const span = ({ start, end }: Span) => ({ start: format(start), end: format(end) })
   const byId = new Map(grants.map((g) => [g.id, g]))
-  const spans: Span[] = []
+  const merged: Span[] = []
   const events = []
   for (const item of records.toSorted(
     (a, b) => a.start - b.start || a.end - b.end || a.calendarId.localeCompare(b.calendarId),
@@ -74,10 +64,14 @@ export function project(
           : {}),
       })
     } else if (item.blocksTime && end > start) {
-      spans.push({ start: Math.max(from, start), end: Math.min(to, end) })
+      // Clipping preserves the start order of the sorted records.
+      const left = Math.max(from, start)
+      const right = Math.min(to, end)
+      const last = merged.at(-1)
+      if (last && last.end >= left) last.end = Math.max(last.end, right)
+      else merged.push({ start: left, end: right })
     }
   }
-  const merged = merge(spans)
   const base = { tz, readAt: new Date(now).toISOString() }
   if (route === "events") return { ...base, events, busyOnly: merged.map(span) }
   if (route === "busy") return { ...base, busy: merged.map(span) }

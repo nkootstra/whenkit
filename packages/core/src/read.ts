@@ -102,11 +102,12 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
   const invalid = new ReadError({ code: "invalid_request" })
   if (!validQuery(query)) return yield* invalid
   const { from, to, tz, calendars, durationMinutes, route } = query
+  const requested = calendars && new Set(calendars)
   if (
     to <= from ||
     to - from > maxWindowMs ||
     (route === "free") !== (durationMinutes !== undefined) ||
-    (calendars && (!calendars.length || new Set(calendars).size !== calendars.length))
+    (calendars && (!calendars.length || requested?.size !== calendars.length))
   ) {
     return yield* invalid
   }
@@ -121,7 +122,7 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
   if (!validGrants(grants) || new Set(grants.map((g) => g.id)).size !== grants.length) {
     return yield* new ReadError({ code: "coverage_incomplete" })
   }
-  const selected = grants.filter((g) => !calendars || calendars.includes(g.id))
+  const selected = requested ? grants.filter((g) => requested.has(g.id)) : grants
   if (!selected.length || (calendars && selected.length !== calendars.length)) {
     return yield* new ReadError({ code: "forbidden" })
   }

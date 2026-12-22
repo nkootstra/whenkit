@@ -1,7 +1,6 @@
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
-import { Effect } from "effect"
 import { CalendarReader, belongsTo, type Grant } from "@whenkit/core"
 import { launch } from "@whenkit/eventkit"
 import { z } from "zod"
@@ -16,11 +15,14 @@ import {
   text,
   type Config,
 } from "./grants.js"
-import { app, providers } from "./providers.js"
+import { app, runWithProviders } from "./providers.js"
 import { ClientError } from "./errors.js"
 
 export const inventory = (config: Config) =>
-  Effect.runPromise(CalendarReader.use((r) => r.inventory).pipe(Effect.provide(providers(config))))
+  runWithProviders(
+    config,
+    CalendarReader.use((r) => r.inventory),
+  )
 const name = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$/)

@@ -25,8 +25,12 @@ import { ClientError } from "./errors.js"
 import { ask, choose, confirm, question } from "./prompt.js"
 
 export const app = join(import.meta.dirname, "Whenkit.app")
-export function providers(config: Config) {
-  return combine(
+export function runWithProviders<A, E>(
+  config: Config,
+  operation: Effect.Effect<A, E, CalendarReader>,
+  signal?: AbortSignal,
+) {
+  const layer = combine(
     config.connections.map((c) => ({
       ...c,
       layer:
@@ -39,6 +43,7 @@ export function providers(config: Config) {
             }),
     })),
   )
+  return Effect.runPromise(operation.pipe(Effect.provide(layer)), { signal })
 }
 
 async function native(args: string[], interactive: boolean, silent = false) {

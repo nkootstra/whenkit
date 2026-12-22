@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import * as Prompt from "effect/cli/Prompt"
 import type { Calendar, Grant } from "@whenkit/core"
+import { inventory } from "./providers.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm } from "./prompt.js"
 import {
@@ -130,11 +131,7 @@ async function revokeProfile(config: Config, label: string) {
   return 0
 }
 
-export async function administer(
-  args: string[],
-  inventory: (config: Config) => Promise<readonly Calendar[]>,
-  subscription?: string,
-) {
+export async function administer(args: string[], subscription?: string) {
   const [cmd, action, name] = args
   const config = newOrExisting()
   if ((cmd === "pause" || cmd === "resume") && args.length === 1) {

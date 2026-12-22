@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-import {
-  connectionCommand,
-  runWithProviders,
-  doctor,
-  setupChoices,
-  setupMenu,
-} from "./providers.js"
+import { connectionCommand, doctor, setupChoices, setupMenu } from "./connections.js"
+import { runWithProviders } from "./providers.js"
 
 import { administer, inspectProfiles } from "./profiles.js"
 import { accessModes, accessQuestion, newOrExisting } from "./grants.js"
@@ -15,7 +10,7 @@ import { listen } from "./server.js"
 import { discovery, version } from "./help.js"
 import { report } from "./errors.js"
 import { directRead } from "./direct.js"
-import { inventory, requestAccess } from "./onboarding.js"
+import { requestAccess } from "./onboarding.js"
 
 async function serve() {
   const config = newOrExisting()
@@ -176,11 +171,9 @@ async function main(args: string[], json: boolean) {
       )
     if (cmd === "setup" && args.length === 1) {
       const selection = await setupMenu(nativeApproval)
-      return "exit" in selection
-        ? selection.exit
-        : administer(args, inventory, selection.subscription)
+      return "exit" in selection ? selection.exit : administer(args, selection.subscription)
     }
-    return administer(args, inventory)
+    return administer(args)
   }
   if (cmd === "serve" && args.length === 1) await serve()
   else if (cmd === "mcp" && args.length === 1) await (await import("./mcp.js")).mcp(fetch)

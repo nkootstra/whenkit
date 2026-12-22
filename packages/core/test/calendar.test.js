@@ -251,3 +251,21 @@ test("recognized meeting links embedded in a title or location require details",
   assert.match(result.events[0].title, /Demo/)
   assert.match(result.events[0].location, /Room 4/)
 })
+
+test("busy spans merge across calendars after clipping, regardless of provider order", async () => {
+  const rows = [
+    ["a", "11:30", "13:00"],
+    ["a", "08:40", "09:15"],
+    ["b", "09:30", "10:00"],
+    ["b", "08:00", "09:30"],
+  ].map(([calendarId, start, end]) => ({
+    calendarId,
+    start: at(start),
+    end: at(end),
+    blocksTime: true,
+  }))
+  const result = await run({ route: "free", durationMinutes: 90 }, rows)
+  assert.deepEqual(result.free, [
+    { start: "2026-12-22T10:00:00+01:00", end: "2026-12-22T11:30:00+01:00" },
+  ])
+})

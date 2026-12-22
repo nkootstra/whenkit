@@ -53,41 +53,47 @@ export const eventKit = (app: string) =>
             account,
           }))
         }),
-        query: (window, selections) =>
-          Effect.gen(function* () {
-            const keys = yield* Effect.forEach(selections, ({ ref }) =>
-              decodeKey(ref, { onExcessProperty: "error" }).pipe(Effect.mapError(incomplete)),
+        query: Effect.fn("EventKit.query")(function* (window, selections) {
+          const byId = new Map(selections.map((s) => [s.id, s]))
+          if (byId.size !== selections.length) return yield* incomplete()
+          const items = []
+          for (const { id, ref, agenda, locations, details } of selections) {
+            const key = yield* decodeKey(ref, { onExcessProperty: "error" }).pipe(
+              Effect.mapError(incomplete),
             )
-            const { results } = yield* request({
-              op: "query",
-              from: window.from,
-              to: window.to,
-              selections: selections.map(({ id, agenda, locations, details }, index) => ({
-                id,
-                agenda,
-                locations,
-                ...(agenda && locations && details ? { details: true } : {}),
-                key: keys[index],
-              })),
+            items.push({
+              id,
+              key,
+              agenda,
+              locations,
+              ...(agenda && locations && details ? { details: true } : {}),
             })
-            if (!results) return yield* incomplete()
-            for (const { calendarId, occurrences } of results) {
-              const grant = selections.find((s) => s.id === calendarId)
-              if (
-                !grant ||
-                occurrences.some(
-                  (event) =>
-                    (event.details !== undefined &&
-                      !(grant.agenda && grant.locations && grant.details)) ||
-                    (!grant.agenda && event.title !== undefined) ||
-                    (!grant.locations && (event.location !== undefined || event.coordinates)),
-                )
-              ) {
-                return yield* incomplete()
-              }
+          }
+          const { results } = yield* request({
+            op: "query",
+            from: window.from,
+            to: window.to,
+            selections: items,
+          })
+          if (!results || results.length !== byId.size) return yield* incomplete()
+          for (const { calendarId, occurrences } of results) {
+            const grant = byId.get(calendarId)
+            byId.delete(calendarId)
+            if (
+              !grant ||
+              occurrences.some(
+                (event) =>
+                  (event.details !== undefined &&
+                    !(grant.agenda && grant.locations && grant.details)) ||
+                  (!grant.agenda && event.title !== undefined) ||
+                  (!grant.locations && (event.location !== undefined || event.coordinates)),
+              )
+            ) {
+              return yield* incomplete()
             }
-            return results
-          }),
+          }
+          return results
+        }),
       })
     }),
   )

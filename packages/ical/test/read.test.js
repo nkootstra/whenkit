@@ -55,6 +55,7 @@ test("a failed refresh never falls back to stale availability", async () => {
   await Effect.runPromise(run)
   for (const effect of [
     run,
+    query(async () => null),
     ...[
       "invalid",
       calendar("UID:X"),
@@ -152,4 +153,32 @@ test("only details returns iCalendar people, RSVP, notes and conference metadata
     eventUrl: "https://example.org/info",
     meetingUrl: "https://meet.google.com/abc-defg-hij",
   })
+})
+
+test("interrupting a subscription read aborts the pending download", async () => {
+  const started = Promise.withResolvers()
+  const controller = new AbortController()
+  const read = Effect.runPromiseExit(
+    query((signal) => {
+      started.resolve(signal)
+      return new Promise(() => {})
+    }),
+    { signal: controller.signal },
+  )
+  const signal = await started.promise
+  controller.abort()
+  const exit = await read
+  assert.equal(exit._tag, "Failure")
+  assert.equal(signal.aborted, true)
+})
+
+test("the parser worker exits before the read completes", async (t) => {
+  let worker
+  const capture = (created) => {
+    worker = created
+  }
+  process.once("worker", capture)
+  t.after(() => process.off("worker", capture))
+  await Effect.runPromise(query(async () => feed))
+  assert.equal(worker.threadId, -1)
 })

@@ -52,5 +52,14 @@ test("the adapter enforces grants and revocation on an open reader connection", 
     response = invalid
     assert.equal((await runtime.runPromise(Effect.flip(query))).code, "coverage_incomplete")
   }
+  const pair = reader.query({ from: 0, to: 2000, tz: "UTC" }, [
+    selection,
+    { ...selection, id: "b", ref: JSON.stringify({ ...key, calendar: "other" }) },
+  ])
+  const [first] = batch(meeting).results
+  for (const results of [[first], [first, first]]) {
+    response = { status: "ok", results }
+    assert.equal((await runtime.runPromise(Effect.flip(pair))).code, "coverage_incomplete")
+  }
   assert.equal(peers.length, 1)
 })

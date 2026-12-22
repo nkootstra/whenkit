@@ -20,11 +20,16 @@ export const calendarRef = (connection: Connection, ref: string) =>
   JSON.stringify([connection.provider, connection.id, ref])
 const incomplete = () => new ReadError({ code: "coverage_incomplete" })
 
+interface Entry {
+  source: Source
+  reader: typeof CalendarReader.Service
+}
+
 export function combine(sources: readonly Source[]) {
   return Layer.effect(
     CalendarReader,
     Effect.gen(function* () {
-      const readers = new Map<string, { source: Source; reader: typeof CalendarReader.Service }>()
+      const readers = new Map<string, Entry>()
       for (const source of sources) {
         if (readers.has(source.id)) return yield* incomplete()
         const context = yield* Layer.build(source.layer)
@@ -48,32 +53,30 @@ export function combine(sources: readonly Source[]) {
           }
           return calendars
         }),
-        query: (window, selections) =>
-          Effect.gen(function* () {
-            const groups = new Map<string, Selection[]>()
-            for (const selection of selections) {
-              const ref = decode(selection.ref)
-              if (Option.isNone(ref)) return yield* incomplete()
-              const [provider, id, local] = ref.value
-              if (readers.get(id)?.source.provider !== provider) return yield* incomplete()
-              const group = groups.get(id) ?? []
-              group.push({ ...selection, ref: local })
-              groups.set(id, group)
-            }
-            const batches = yield* Effect.forEach(
-              [...groups],
-              ([id, group]) =>
-                Effect.gen(function* () {
-                  const entry = readers.get(id)
-                  if (!entry) return yield* incomplete()
-                  const results = yield* entry.reader.query(window, group)
-                  if (!hasCoverage(results, group)) return yield* incomplete()
-                  return results
-                }),
-              { concurrency: 4 },
-            )
-            return batches.flat()
-          }),
+        query: Effect.fn("Whenkit.querySources")(function* (window, selections) {
+          const groups = new Map<Entry, Selection[]>()
+          for (const selection of selections) {
+            const ref = decode(selection.ref)
+            if (Option.isNone(ref)) return yield* incomplete()
+            const [provider, id, local] = ref.value
+            const entry = readers.get(id)
+            if (!entry || entry.source.provider !== provider) return yield* incomplete()
+            const group = groups.get(entry) ?? []
+            group.push({ ...selection, ref: local })
+            groups.set(entry, group)
+          }
+          const batches = yield* Effect.forEach(
+            groups,
+            ([{ reader }, group]) =>
+              Effect.gen(function* () {
+                const results = yield* reader.query(window, group)
+                if (!hasCoverage(results, group)) return yield* incomplete()
+                return results
+              }),
+            { concurrency: 4 },
+          )
+          return batches.flat()
+        }),
       })
     }),
   )

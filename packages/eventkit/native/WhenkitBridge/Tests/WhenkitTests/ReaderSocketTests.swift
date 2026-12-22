@@ -47,6 +47,25 @@ private func waitForInput(_ fd: Int32) throws {
         let response = try #require(JSONSerialization.jsonObject(with: reply) as? NSDictionary)
         #expect(response == ["v": 1, "id": "r\(version)", "status": "denied"] as NSDictionary)
     }
+    let joined = """
+    {"v":0,"id":"one","op":"inventory"}
+    {"v":0,"id":"two","op":"inventory"}
+
+    """
+    try stream.write(contentsOf: Data(joined.utf8))
+    var replies = Data()
+    while replies.filter({ $0 == 10 }).count < 2 {
+        try waitForInput(peer)
+        let chunk = stream.availableData
+        try #require(!chunk.isEmpty)
+        replies.append(chunk)
+    }
+    let frames = replies.split(separator: 10)
+    try #require(frames.count == 2)
+    for (frame, id) in zip(frames, ["one", "two"]) {
+        let response = try #require(JSONSerialization.jsonObject(with: Data(frame)) as? NSDictionary)
+        #expect(response == ["v": 1, "id": id, "status": "denied"] as NSDictionary)
+    }
     try #require(shutdown(peer, SHUT_WR) == 0)
     #expect(done.wait(timeout: .now() + 3) == .success)
 }

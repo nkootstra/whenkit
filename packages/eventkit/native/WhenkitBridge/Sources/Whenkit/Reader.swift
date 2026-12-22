@@ -172,12 +172,19 @@ func serveReader(path: String) throws {
     while true {
         let chunk = stream.availableData
         guard !chunk.isEmpty else { return }
-        buffer.append(chunk)
-        guard buffer.count <= 262144 else { return }
-        guard buffer.last == 10 else { continue }
-        var result = try readerReply(buffer, store: store, access: permission)
-        buffer.removeAll(keepingCapacity: true)
-        result.append(10)
-        try stream.write(contentsOf: result)
+        // A socket read can contain part of a request or several complete requests.
+        var remaining = chunk[...]
+        while !remaining.isEmpty {
+            let frame = remaining.prefix { $0 != 10 }
+            guard buffer.count + frame.count < 262144 else { return }
+            buffer.append(frame)
+            remaining = remaining.dropFirst(frame.count)
+            if remaining.isEmpty { break }
+            remaining = remaining.dropFirst()
+            var result = try readerReply(buffer, store: store, access: permission)
+            buffer.removeAll(keepingCapacity: true)
+            result.append(10)
+            try stream.write(contentsOf: result)
+        }
     }
 }

@@ -65,6 +65,7 @@ struct Whenkit {
             guard let data = try? Data(contentsOf: url),
                   let request = try? JSONDecoder().decode(Consent.self, from: data)
             else { return Reply(status: "cancelled") }
+            NSApplication.shared.activate(ignoringOtherApps: true)
             return request.present()
         }
         let mode = CommandLine.arguments.last
@@ -72,7 +73,7 @@ struct Whenkit {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let store = EKEventStore()
         if mode == "auth" {
-            return await authorize(status: permission, confirm: confirmAccess) {
+            return await authorize(status: permission, confirm: { confirmAccess() }) {
                 _ = try await store.requestFullAccessToEvents()
             }
         }
@@ -89,13 +90,13 @@ struct Whenkit {
         return Reply(status: status())
     }
 
-    @MainActor private static func confirmAccess() -> Bool {
+    @MainActor static func confirmAccess(_ run: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Allow Whenkit to read calendars?"
         alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return run(alert) == .alertFirstButtonReturn
     }
 
     @MainActor static func probe(store: EKEventStore, authorization: () -> String,

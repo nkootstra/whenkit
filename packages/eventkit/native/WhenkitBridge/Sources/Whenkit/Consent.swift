@@ -27,8 +27,7 @@ struct Consent: Decodable {
         return Reply(status: "approved", index: selection)
     }
 
-    @MainActor func present() -> Reply {
-        NSApplication.shared.activate(ignoringOtherApps: true)
+    @MainActor func present(_ run: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> Reply {
         let alert = NSAlert()
         alert.messageText = access == .discover ? "Share a calendar name?" : "Allow read-only calendar access?"
         let identity = access == .discover ? "" : "Requested profile: \(name)\nVisible alias: \(alias)\n\n"
@@ -43,7 +42,7 @@ struct Consent: Decodable {
         alert.accessoryView = menu
         alert.addButton(withTitle: "Deny")
         alert.addButton(withTitle: access == .discover ? "Share Name" : "Allow Access")
-        let approved = alert.runModal() == .alertSecondButtonReturn
+        let approved = run(alert) == .alertSecondButtonReturn
         return reply(selection: menu.indexOfSelectedItem - 1, approved: approved)
     }
 }

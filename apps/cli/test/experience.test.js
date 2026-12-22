@@ -209,3 +209,30 @@ test("client credentials block all owner command groups before setup", () => {
   }
   assert.deepEqual(readdirSync(HOME), [])
 })
+
+test("JSON between command and action works like trailing JSON", () => {
+  for (const [command, ...args] of [
+    ["agent", "list"],
+    ["mcp", "install", "planner", "--dry-run"],
+    ["agent", "add", "planner", "--dry-run"],
+  ]) {
+    const result = run(command, "--json", ...args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout), JSON.parse(run(command, ...args, "--json").stdout))
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})
+
+test("repeated JSON flags are rejected before setup or profile access", () => {
+  for (const args of [
+    ["status", "--json", "--json"],
+    ["--json", "setup", "--dry-run", "--json"],
+    ["agent", "--json", "list", "--json"],
+  ]) {
+    const result = run(...args)
+    assert.equal(result.status, 2, args.join(" "))
+    assert.equal(result.stdout, "")
+    assert.equal(JSON.parse(result.stderr).error.code, "invalid_arguments")
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})

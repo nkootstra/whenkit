@@ -28,12 +28,13 @@ async function serve() {
 }
 
 async function main(args: string[], json: boolean) {
-  if (args[0] === "--json") args = args.length === 1 ? [] : [...args.slice(1), "--json"]
+  const plain = args.filter((arg) => arg !== "--json")
+  const [cmd, action] = plain
+  if (args.length - plain.length > 1) throw new ClientError("Supply --json only once.", 2)
+  if (args[0] === "--json") args = plain.length ? [...plain, "--json"] : []
   if (discovery(args, json)) return 0
-  const [cmd, action] = args
   const terminal = Boolean(process.stdin.isTTY && process.stderr.isTTY)
   const interactive = terminal && !json
-  const plain = args.filter((a) => a !== "--json")
   const nativeApproval = process.platform === "darwin" && process.arch === "arm64"
   const usage = () =>
     new ClientError("Check command options.", 2, "invalid_arguments", "whenkit " + cmd + " --help")

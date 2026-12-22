@@ -4,20 +4,16 @@ import type { Calendar, Grant } from "@whenkit/core"
 import { inventory } from "./providers.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm } from "./prompt.js"
+import { newOrExisting, removeProfile, save, saveAgent, type Config } from "./grants.js"
 import {
   accessModes,
   accessMode,
-  descriptions,
-  displayCalendar,
+  accessChoice,
+  accessLabel,
   grantAccess,
-  newOrExisting,
   publicGrant,
-  removeProfile,
-  save,
-  saveAgent,
-  text,
-  type Config,
-} from "./grants.js"
+} from "./access.js"
+import { displayCalendar, text } from "./render.js"
 
 async function chooseGrants(
   items: readonly Calendar[],
@@ -64,11 +60,9 @@ async function chooseGrants(
       Prompt.Select({
         message: "Choose access",
         choices: [
-          { title: "Off", value: null, description: "Skip this calendar" },
+          accessChoice(null),
           ...accessModes.map((value) => ({
-            title: value[0].toUpperCase() + value.slice(1),
-            value,
-            description: descriptions[value],
+            ...accessChoice(value),
             selected: !!old && accessMode(old) === value,
           })),
         ],
@@ -117,9 +111,8 @@ async function chooseGrants(
 }
 
 function reviewGrant(g: Grant, name?: string) {
-  const mode = accessMode(g)
   const alias = name === text(g.alias) ? "" : text(g.alias) + " · "
-  return alias + mode[0].toUpperCase() + mode.slice(1) + " — " + accessLabel(g)
+  return alias + accessLabel(accessMode(g))
 }
 
 async function revokeProfile(config: Config, label: string) {
@@ -218,9 +211,6 @@ export async function administer(args: string[], subscription?: string) {
   return 0
 }
 
-function accessLabel(g: Pick<Grant, "locations" | "access" | "details">) {
-  return descriptions[accessMode(g)]
-}
 export function inspectProfiles(args: string[], json: boolean) {
   const config = newOrExisting()
   const [, action, name] = args
@@ -253,7 +243,8 @@ export function inspectProfiles(args: string[], json: boolean) {
           (p.grants.length === 1 ? "" : "s"),
       )
       if (inspect)
-        for (const g of p.grants) console.log("  " + text(g.alias) + "  ·  " + accessLabel(g))
+        for (const g of p.grants)
+          console.log("  " + text(g.alias) + "  ·  " + accessChoice(accessMode(g)).description)
     }
   }
   return 0

@@ -2,11 +2,12 @@ import { Temporal } from "@js-temporal/polyfill"
 import { parseArgs } from "node:util"
 import { get, type IncomingMessage } from "node:http"
 import { host, port, responses, type Endpoint, type FetchCalendar } from "./protocol.js"
-import { text, clientSocket, accessMode } from "./grants.js"
+import { clientSocket } from "./grants.js"
+import { accessMode } from "./access.js"
 
 import { ClientError } from "./errors.js"
 export { ClientError } from "./errors.js"
-import { render } from "./render.js"
+import { render, text } from "./render.js"
 export async function fetchLocal(
   token: string | undefined,
   route: Endpoint,

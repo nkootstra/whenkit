@@ -17,8 +17,8 @@ import {
   readSecret,
   saveSecret,
   secretFile,
-  text,
 } from "./grants.js"
+import { text } from "./render.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm, question } from "./prompt.js"
 

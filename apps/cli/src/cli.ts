@@ -3,7 +3,8 @@ import { connectionCommand, doctor, setupChoices, setupMenu } from "./connection
 import { runWithProviders } from "./providers.js"
 
 import { administer, inspectProfiles } from "./profiles.js"
-import { accessModes, accessQuestion, newOrExisting } from "./grants.js"
+import { newOrExisting } from "./grants.js"
+import { accessModes, accessQuestion } from "./access.js"
 import { client, ClientError, readInput, fetchLocal } from "./client.js"
 import { listen } from "./server.js"
 

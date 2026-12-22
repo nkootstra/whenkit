@@ -12,7 +12,7 @@ import {
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { calendarRef, Grant, type Calendar } from "@whenkit/core"
+import { calendarRef, Grant } from "@whenkit/core"
 import { ClientError } from "./errors.js"
 import { Schema } from "effect"
 
@@ -178,48 +178,6 @@ export function save(config: Config) {
   } finally {
     rmdirSync(lock)
   }
-}
-
-export function text(value: string) {
-  return value.replace(/[\p{Cc}\p{Cf}]/gu, " ")
-}
-
-export function displayCalendar(c: Calendar) {
-  return text(c.account && c.account !== c.name ? c.account + " — " + c.name : c.name)
-}
-export const accessModes = ["busy", "agenda", "travel", "details"] as const
-export const descriptions = {
-  busy: "Busy times only",
-  agenda: "Event times and titles",
-  travel: "Event times, titles, locations and coordinates",
-  details:
-    "Travel plus organizer, invitees, emails, RSVP status, meeting links, event URLs and notes",
-}
-export function grantAccess(
-  mode: (typeof accessModes)[number],
-): Pick<Grant, "access" | "locations" | "details"> {
-  return {
-    access: mode === "busy" ? "busy" : "agenda",
-    locations: mode === "travel" || mode === "details",
-    ...(mode === "details" ? { details: true } : {}),
-  }
-}
-export function accessMode(g: Pick<Grant, "locations" | "access" | "details">) {
-  return g.details ? "details" : g.locations ? "travel" : g.access
-}
-export function publicGrant({ id, alias, access, locations, details }: Grant) {
-  return { id, alias, access, locations, ...(details ? { details: true } : {}) }
-}
-
-export const accessQuestion = {
-  title: "What can this agent read from this calendar?",
-  options: [
-    ...accessModes.map((access) => ({
-      access,
-      label: access[0].toUpperCase() + access.slice(1) + " — " + descriptions[access],
-    })),
-    { access: null, label: "Off — Skip this calendar" },
-  ],
 }
 
 export function removeProfile(config: Config, label: string) {

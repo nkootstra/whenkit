@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type RequestListener } from "node:h
 import { Temporal } from "@js-temporal/polyfill"
 import { Effect, Result } from "effect"
 import { CalendarReader, read, type Query, type Route } from "@whenkit/core"
-import { type Config, digest, load, publicGrant, socketPath } from "./grants.js"
+import { type Config, digest, load, socketPath } from "./grants.js"
+import { publicGrant } from "./access.js"
 
 import { host, port, origin, responses } from "./protocol.js"
 const errors = { invalid_request: 400, forbidden: 403, too_large: 422, coverage_incomplete: 503 }

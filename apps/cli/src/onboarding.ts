@@ -4,17 +4,9 @@ import { parseArgs } from "node:util"
 import { belongsTo, type Grant } from "@whenkit/core"
 import { launch } from "@whenkit/eventkit"
 import { z } from "zod"
-import {
-  accessModes,
-  grantAccess,
-  apple,
-  digest,
-  displayCalendar,
-  newOrExisting,
-  saveAgent,
-  text,
-  type Config,
-} from "./grants.js"
+import { apple, digest, newOrExisting, saveAgent, type Config } from "./grants.js"
+import { accessModes, grantAccess, type AccessMode } from "./access.js"
+import { displayCalendar, text } from "./render.js"
 import { app, inventory } from "./providers.js"
 import { ClientError } from "./errors.js"
 
@@ -44,7 +36,7 @@ const options = z
 interface Consent {
   name: string
   alias: string
-  access: (typeof accessModes)[number] | "discover"
+  access: AccessMode | "discover"
   calendars: string[]
 }
 const reply = z.strictObject({

@@ -1,7 +1,15 @@
 import { Temporal } from "@js-temporal/polyfill"
 import type { z } from "zod"
 import type { responses } from "./protocol.js"
-import { text } from "./grants.js"
+import type { Calendar } from "@whenkit/core"
+
+export function text(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, " ")
+}
+
+export function displayCalendar(c: Calendar) {
+  return text(c.account && c.account !== c.name ? c.account + " — " + c.name : c.name)
+}
 
 type Schedule = z.infer<typeof responses.events | typeof responses.busy | typeof responses.free>
 type Row = { start: string; end: string } | z.infer<typeof responses.events>["events"][number]

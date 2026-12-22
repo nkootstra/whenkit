@@ -78,7 +78,7 @@ set -eu
 grep -Fxq "$(cat signing-keychain)" search-list || { echo "No identity found" >&2; exit 1; }
 grep -Fxq "/existing/user login.keychain-db" search-list
 SH
-# The macOS base64 decoder uses -D.
+# Pass the fixture through without requiring the macOS base64 flags on Linux.
 printf '#!/bin/bash\ncat\n' > bin/base64
 chmod +x bin/security bin/codesign bin/base64
 DEVELOPER_ID_P12=test DEVELOPER_ID_PASSWORD=test bash "$root/scripts/sign-release.sh"

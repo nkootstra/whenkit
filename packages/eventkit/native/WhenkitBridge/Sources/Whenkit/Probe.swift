@@ -22,6 +22,14 @@ extension EKCalendar {
     }
 }
 
+func calendarIndex(_ calendars: [EKCalendar]) -> [CalendarKey: EKCalendar]? {
+    var index = [CalendarKey: EKCalendar]()
+    for calendar in calendars {
+        guard index.updateValue(calendar, forKey: calendar.key) == nil else { return nil }
+    }
+    return index
+}
+
 struct Reply: Encodable {
     let v = 1
     let status: String
@@ -64,19 +72,30 @@ struct Whenkit {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let store = EKEventStore()
         if mode == "auth" {
-            if ["notDetermined", "writeOnly"].contains(permission()) {
-                let alert = NSAlert()
-                alert.messageText = "Allow Whenkit to read calendars?"
-                alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
-                alert.addButton(withTitle: "Continue")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn else { return Reply(status: "cancelled") }
-                do { _ = try await store.requestFullAccessToEvents() }
-                catch { return Reply(status: "unavailable") }
+            return await authorize(status: permission, confirm: confirmAccess) {
+                _ = try await store.requestFullAccessToEvents()
             }
-            return Reply(status: permission())
         }
         return probe(store: store, authorization: permission, select: select)
+    }
+
+    @MainActor static func authorize(status: () -> String, confirm: () -> Bool,
+                                     request: () async throws -> Void) async -> Reply {
+        let current = status()
+        guard current == "notDetermined" || current == "writeOnly" else { return Reply(status: current) }
+        guard confirm() else { return Reply(status: "cancelled") }
+        do { try await request() }
+        catch { return Reply(status: "unavailable") }
+        return Reply(status: status())
+    }
+
+    @MainActor private static func confirmAccess() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Allow Whenkit to read calendars?"
+        alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     @MainActor static func probe(store: EKEventStore, authorization: () -> String,
@@ -93,11 +112,8 @@ struct Whenkit {
         else { return Reply(status: "unavailable") }
 
         guard authorization() == "fullAccess" else { return Reply(status: "denied") }
-        var available = [CalendarKey: EKCalendar]()
-        for calendar in store.calendars(for: .event) {
-            guard available.updateValue(calendar, forKey: calendar.key) == nil else {
-                return Reply(status: "incomplete")
-            }
+        guard let available = calendarIndex(store.calendars(for: .event)) else {
+            return Reply(status: "incomplete")
         }
         do {
             let counts = try readCounts(keys, from: available) { calendar in

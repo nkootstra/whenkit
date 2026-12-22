@@ -88,11 +88,8 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
           let selections = request.selections, !selections.isEmpty,
           Set(selections.map(\.id)).count == selections.count,
           Set(selections.map(\.key)).count == selections.count else { return incomplete }
-    var available = [CalendarKey: EKCalendar]()
-    for calendar in calendars {
-        guard available.updateValue(calendar, forKey: calendar.key) == nil else { return incomplete }
-    }
-    guard selections.allSatisfy({ available[$0.key] != nil }) else { return incomplete }
+    guard let available = calendarIndex(calendars),
+          selections.allSatisfy({ available[$0.key] != nil }) else { return incomplete }
     let lower = Date(timeIntervalSince1970: Double(from) / 1000)
     let upper = Date(timeIntervalSince1970: Double(to) / 1000)
     let day = DateFormatter()

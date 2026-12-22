@@ -2,8 +2,8 @@ import { version } from "./help.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
-import { responses, type Endpoint } from "./protocol.js"
-import { ClientError, fetchLocal } from "./client.js"
+import { responses, type Endpoint, type FetchCalendar } from "./protocol.js"
+import { ClientError } from "./client.js"
 
 const window = {
   from: z.iso.datetime({ offset: true }),
@@ -12,7 +12,7 @@ const window = {
   calendars: z.array(z.string().min(1)).min(1).optional(),
 }
 
-export async function mcp(fetch: typeof fetchLocal = fetchLocal) {
+export async function mcp(fetch: FetchCalendar) {
   const server = new McpServer({ name: "whenkit", version })
   function tool(name: string, route: Endpoint, description: string, fields: z.ZodRawShape) {
     server.registerTool(

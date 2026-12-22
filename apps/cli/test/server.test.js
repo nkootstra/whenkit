@@ -161,3 +161,55 @@ test("disconnect interrupts the in-flight provider read", async (t) => {
     ),
   ])
 })
+
+test(
+  "serve releases its private socket on shutdown and can restart",
+  { timeout: 15000 },
+  async (t) => {
+    const { spawn, spawnSync } = await import("node:child_process")
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs")
+    const home = mkdtempSync("/tmp/wk-serve-")
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const dir = home + "/.whenkit"
+    mkdirSync(dir, { mode: 0o700 })
+    writeFileSync(
+      dir + "/grants.json",
+      JSON.stringify({
+        version: 2,
+        revision: 1,
+        paused: false,
+        tz: "UTC",
+        profiles: [profile],
+        connections: [],
+      }),
+      { mode: 0o600 },
+    )
+    const env = { ...coverage, HOME: home }
+    const args = ["dist/cli.js", "serve"]
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+      const child = spawn(process.execPath, args, { env, signal: t.signal })
+      const closed = once(child, "close")
+      try {
+        const [message] = await once(child.stderr, "data")
+        assert.match(message.toString(), /Whenkit listening/)
+        assert.ok(existsSync(dir + "/whenkit.sock"))
+        if (signal === "SIGINT") {
+          const second = spawnSync(process.execPath, args, { env, timeout: 5000 })
+          assert.equal(second.status, 4)
+          const status = spawnSync(process.execPath, ["dist/cli.js", "status"], {
+            env: { ...env, WHENKIT_TOKEN: token },
+            timeout: 5000,
+            encoding: "utf8",
+          })
+          assert.equal(status.status, 0, status.stderr)
+          assert.equal(JSON.parse(status.stdout).calendarCount, 1)
+        }
+        child.kill(signal)
+        assert.deepEqual(await closed, [0, null])
+        assert.equal(existsSync(dir + "/whenkit.sock"), false)
+      } finally {
+        child.kill("SIGKILL")
+      }
+    }
+  },
+)

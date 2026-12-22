@@ -1,10 +1,12 @@
+import { once } from "node:events"
+import { lstatSync, unlinkSync } from "node:fs"
 import { createServer, type IncomingMessage, type RequestListener } from "node:http"
 import { Temporal } from "@js-temporal/polyfill"
 import { Effect, Result } from "effect"
 import { CalendarReader, read, type Query, type Route } from "@whenkit/core"
-import { type Config, digest, load, publicGrant } from "./grants.js"
+import { type Config, digest, load, publicGrant, socketPath } from "./grants.js"
 
-import { host, port, responses } from "./protocol.js"
+import { host, port, origin, responses } from "./protocol.js"
 const errors = { invalid_request: 400, forbidden: 403, too_large: 422, coverage_incomplete: 503 }
 
 function instant(value: string | null) {
@@ -137,3 +139,48 @@ export function localServer(handle: RequestListener) {
   server.setTimeout(15000)
   return server
 }
+
+function scopedServer(handle: RequestListener) {
+  return Effect.acquireRelease(
+    Effect.sync(() => localServer(handle)),
+    (server) =>
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void))
+        server.closeAllConnections()
+      }),
+  )
+}
+
+const waitForShutdown = Effect.callback<void>((resume) => {
+  function cleanup() {
+    process.off("SIGTERM", stop)
+    process.off("SIGINT", stop)
+  }
+  function stop() {
+    cleanup()
+    resume(Effect.void)
+  }
+  process.once("SIGTERM", stop)
+  process.once("SIGINT", stop)
+  console.error("Whenkit listening on " + origin)
+  return Effect.sync(cleanup)
+})
+
+export const listen = Effect.scoped(
+  Effect.gen(function* () {
+    const handle = handler(yield* CalendarReader)
+    const http = yield* scopedServer(handle)
+    yield* Effect.tryPromise(async (signal) => {
+      http.listen(port, host)
+      await once(http, "listening", { signal })
+    })
+    const local = yield* scopedServer(handle)
+    yield* Effect.tryPromise(async (signal) => {
+      // Only the TCP listener owner can reclaim a stale socket.
+      if (lstatSync(socketPath, { throwIfNoEntry: false })?.isSocket()) unlinkSync(socketPath)
+      local.listen(socketPath)
+      await once(local, "listening", { signal })
+    })
+    yield* waitForShutdown
+  }),
+)

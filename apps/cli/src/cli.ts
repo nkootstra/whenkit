@@ -1,21 +1,16 @@
 #!/usr/bin/env node
-import { connectionCommand, providers, doctor, setupChoices, setupMenu } from "./providers.js"
-import { once } from "node:events"
-import { CalendarReader } from "@whenkit/core"
-import { Effect } from "effect"
-
-import { lstatSync, unlinkSync } from "node:fs"
 import {
-  accessModes,
-  accessQuestion,
-  administer,
-  socketPath,
-  newOrExisting,
-  inspectProfiles,
-} from "./grants.js"
-import { origin, host, port } from "./protocol.js"
+  connectionCommand,
+  runWithProviders,
+  doctor,
+  setupChoices,
+  setupMenu,
+} from "./providers.js"
+
+import { administer, inspectProfiles } from "./profiles.js"
+import { accessModes, accessQuestion, newOrExisting } from "./grants.js"
 import { client, ClientError, readInput, fetchLocal } from "./client.js"
-import { localServer, handler } from "./server.js"
+import { listen } from "./server.js"
 
 import { discovery, version } from "./help.js"
 import { report } from "./errors.js"
@@ -31,35 +26,7 @@ async function serve() {
       "setup_required",
       "whenkit setup",
     )
-  await Effect.runPromise(
-    CalendarReader.use((reader) => Effect.tryPromise(() => listen(reader))).pipe(
-      Effect.provide(providers(config)),
-    ),
-  )
-}
-
-async function listen(reader: typeof CalendarReader.Service) {
-  const handle = handler(reader)
-  const http = localServer(handle)
-  const local = localServer(handle)
-  try {
-    http.listen(port, host)
-    await once(http, "listening")
-    // Only the process that owns the TCP listener can reclaim a stale socket.
-    if (lstatSync(socketPath, { throwIfNoEntry: false })?.isSocket()) unlinkSync(socketPath)
-    local.listen(socketPath)
-    await once(local, "listening")
-    console.error("Whenkit listening on " + origin)
-    await new Promise<void>((resolve) => {
-      process.once("SIGTERM", resolve)
-      process.once("SIGINT", resolve)
-    })
-  } finally {
-    for (const server of [http, local]) {
-      if (server.listening) server.close()
-      server.closeAllConnections()
-    }
-  }
+  await runWithProviders(config, listen)
 }
 
 async function main(args: string[], json: boolean) {
@@ -69,9 +36,6 @@ async function main(args: string[], json: boolean) {
   const terminal = Boolean(process.stdin.isTTY && process.stderr.isTTY)
   const interactive = terminal && !json
   const plain = args.filter((a) => a !== "--json")
-  const file = process.env.WHENKIT_TOKEN_FILE !== undefined
-  const token = process.env.WHENKIT_TOKEN !== undefined
-  const scoped = file || token
   const nativeApproval = process.platform === "darwin" && process.arch === "arm64"
   const usage = () =>
     new ClientError("Check command options.", 2, "invalid_arguments", "whenkit " + cmd + " --help")
@@ -91,14 +55,18 @@ async function main(args: string[], json: boolean) {
     )
     return 0
   }
-  if (file && token)
+  // Empty credentials still select client access. Never fall back to owner permissions.
+  const { WHENKIT_TOKEN_FILE: file, WHENKIT_TOKEN: token } = process.env
+  const scoped = file !== undefined || token !== undefined
+  if (file !== undefined && token !== undefined)
     throw new ClientError(
       "Supply only one client credential.",
       3,
       "credential_conflict",
       "whenkit mcp --help",
     )
-  const fetch = file ? directRead : fetchLocal
+  const direct = directRead.bind(null, file)
+  const fetch = file !== undefined ? direct : fetchLocal.bind(null, token)
   if (cmd === "status" || (scoped && (cmd === "doctor" || cmd === "discover"))) {
     if (plain.length !== 1) throw usage()
     if (scoped) {
@@ -218,7 +186,7 @@ async function main(args: string[], json: boolean) {
   else if (cmd === "mcp" && args.length === 1) await (await import("./mcp.js")).mcp(fetch)
   else {
     const input = readInput(args)
-    await client(input, terminal && process.stdout.isTTY && !scoped ? directRead : fetch)
+    await client(input, terminal && process.stdout.isTTY && !scoped ? direct : fetch)
   }
   return 0
 }

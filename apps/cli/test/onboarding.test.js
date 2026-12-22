@@ -205,3 +205,14 @@ test("requesting details requires approval and returns the precise grant", async
   const response = run(["calendars"], result.mcpServers.whenkit.env)
   assert.deepEqual(JSON.parse(response.stdout).calendars, [result.calendar])
 })
+
+test("empty credential variables never grant owner access", () => {
+  for (const env of [{ WHENKIT_TOKEN: "" }, { WHENKIT_TOKEN_FILE: "" }]) {
+    const result = run(["setup", "--dry-run"], env)
+    assert.equal(result.status, 3)
+    assert.equal(JSON.parse(result.stderr).error.code, "owner_only")
+  }
+  const both = run(["status"], { WHENKIT_TOKEN: "", WHENKIT_TOKEN_FILE: "" })
+  assert.equal(both.status, 3)
+  assert.equal(JSON.parse(both.stderr).error.code, "credential_conflict")
+})

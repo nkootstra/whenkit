@@ -1,14 +1,18 @@
 import { Temporal } from "@js-temporal/polyfill"
 import { parseArgs } from "node:util"
 import { get, type IncomingMessage } from "node:http"
-import { host, port, responses, type Endpoint } from "./protocol.js"
+import { host, port, responses, type Endpoint, type FetchCalendar } from "./protocol.js"
 import { text, clientSocket, accessMode } from "./grants.js"
 
 import { ClientError } from "./errors.js"
 export { ClientError } from "./errors.js"
 import { render } from "./render.js"
-export async function fetchLocal(route: Endpoint, query: URLSearchParams, signal?: AbortSignal) {
-  const token = process.env.WHENKIT_TOKEN
+export async function fetchLocal(
+  token: string | undefined,
+  route: Endpoint,
+  query: URLSearchParams,
+  signal?: AbortSignal,
+) {
   if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token))
     throw new ClientError(
       "Set WHENKIT_TOKEN for this client. Use an interactive terminal for personal access.",
@@ -171,10 +175,7 @@ export function readInput(args: string[]) {
     )
   }
 }
-export async function client(
-  input: ReturnType<typeof readInput>,
-  fetch: typeof fetchLocal = fetchLocal,
-) {
+export async function client(input: ReturnType<typeof readInput>, fetch: FetchCalendar) {
   const { command, route, query, json, buffer } = input
   const data = buffer ? await bufferedFree(fetch, query, buffer) : await fetch(route, query)
   if (json && command !== "next") {
@@ -194,7 +195,7 @@ export async function client(
   render(command, query, data, calendars, !!json, buffer)
 }
 
-async function bufferedFree(fetch: typeof fetchLocal, query: URLSearchParams, minutes: number) {
+async function bufferedFree(fetch: FetchCalendar, query: URLSearchParams, minutes: number) {
   // Include busy times just outside the requested window before trimming each gap.
   const from = Temporal.Instant.from(query.get("from")!)
   const to = Temporal.Instant.from(query.get("to")!)

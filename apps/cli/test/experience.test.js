@@ -156,3 +156,56 @@ test("fixed UTC offsets are rejected before asking for calendar access", () => {
   assert.equal(JSON.parse(result.stderr).error.code, "invalid_timezone")
   assert.deepEqual(readdirSync(HOME), [])
 })
+
+test("read help shows only the flags accepted by each command", () => {
+  const dates = "[--tz ZONE] [--calendars ID,ID] [--json]"
+  const hours = "[--tomorrow] [--between HH:MM-HH:MM] " + dates
+  for (const [command, options] of Object.entries({
+    calendars: "[--json]",
+    today: dates,
+    tomorrow: dates,
+    next: dates,
+    week: dates,
+    busy: hours,
+    free: "--duration TIME [--buffer TIME] " + hours,
+  })) {
+    const { usage } = JSON.parse(run("help", command, "--json").stdout)
+    assert.equal(usage, "whenkit " + command + " " + options)
+  }
+  for (const args of [
+    ["calendars", "--tz", "UTC"],
+    ["today", "--tomorrow"],
+    ["week", "--between", "08:00-17:00"],
+    ["busy", "--duration", "1h"],
+    ["next", "--buffer", "10m"],
+  ]) {
+    const result = run(...args, "--json")
+    assert.equal(result.status, 2)
+    assert.equal(JSON.parse(result.stderr).error.code, "invalid_arguments")
+  }
+})
+
+test("client credentials block all owner command groups before setup", () => {
+  for (const command of [
+    "setup",
+    "agent",
+    "connections",
+    "connect",
+    "disconnect",
+    "auth",
+    "probe",
+    "pause",
+    "resume",
+    "serve",
+    "mcp install",
+  ]) {
+    const result = spawnSync(process.execPath, ["dist/cli.js", ...command.split(" "), "--json"], {
+      env: { ...coverage, HOME, WHENKIT_TOKEN_FILE: "missing" },
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    assert.equal(result.status, 3, command)
+    assert.equal(JSON.parse(result.stderr).error.code, "owner_only", command)
+  }
+  assert.deepEqual(readdirSync(HOME), [])
+})

@@ -3,7 +3,7 @@ import { coverage } from "./coverage.js"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 let HOME
 test.beforeEach(() => {
@@ -33,6 +33,32 @@ test("offline help takes precedence over prompts and validation", () => {
   assert.equal(run("--version").stdout.trim(), pkg.version)
   assert.match(JSON.parse(run("free", "--help", "--json").stdout).usage, /--duration/)
   assert.deepEqual(readdirSync(HOME), [])
+})
+test("the demo shows titles to the owner only and touches no files", () => {
+  const { status, stdout, stderr } = run("demo")
+  assert.equal(status, 0, stderr)
+  const [, mine, agent, answer] = stdout.split("\n\n")
+  assert.match(mine, /13:30–14:15 {2}Dentist/)
+  assert.deepEqual(agent.split("\n").slice(1), [
+    "  09:30–10:00  Busy",
+    "  11:00–12:30  Busy",
+    "  13:30–14:15  Busy",
+    "  15:00–16:00  Busy",
+  ])
+  assert.deepEqual(answer.split("\n").slice(1), [
+    "  12:30–13:30  Free",
+    "  14:15–15:00  Free",
+    "  16:00–18:00  Free",
+  ])
+  assert.deepEqual(readdirSync(HOME), [])
+  assert.equal(run("demo", "--json").status, 2)
+})
+test("the MCP Registry entry matches the package", () => {
+  const server = JSON.parse(readFileSync("../../server.json", "utf8"))
+  assert.equal(server.name, pkg.mcpName)
+  assert.equal(server.version, pkg.version)
+  assert.equal(server.packages[0].version, pkg.version)
+  assert.ok(server.description.length <= 100)
 })
 test("errors lead to recovery and leave machine stdout empty", () => {
   const r = run("free", "--json")

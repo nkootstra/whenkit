@@ -14,6 +14,15 @@ The first automated release already has a version and changelog entry. For subse
 
 When ready to release, run `npm run version-packages` in a release preparation PR. Review and commit the changelog, package manifest, lockfile and removal of the consumed changesets. Merge that PR before using the button. The workflow accepts stable versions and rejects pending changesets. The CLI, MCP server and Swift app use the CLI package version. The native build number uses the commit count.
 
+## MCP Registry
+
+[server.json](../server.json) describes Whenkit for the [MCP Registry](https://modelcontextprotocol.io/registry/quickstart). `npm run version-packages` updates its version. After the npm release succeeds, publish the entry from the repository root. The registry checks `mcpName` in the published package, so versions before 0.2.0 cannot be listed.
+
+```sh
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Verification and recovery
 
 The hosted Mac runs the tests, signs the app in a temporary keychain, submits it to Apple and staples the ticket. The package check installs the archive with install scripts disabled, checks its version and signature, verifies Gatekeeper acceptance and runs the CLI. The workflow saves the archive, SHA-256 checksum and release notes as a run artifact.

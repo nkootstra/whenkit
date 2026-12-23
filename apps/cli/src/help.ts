@@ -4,7 +4,8 @@ import pkg from "../package.json" with { type: "json" }
 import { ClientError } from "./errors.js"
 
 export const { version } = pkg
-const requestOptions = `NAME [--calendar ID] [--access ${accessModes.join("|")}] [--alias NAME] [--apple] (--dry-run | --request) --json`
+const requestOptions = (client = "") =>
+  `NAME ${client}[--calendar ID] [--access ${accessModes.join("|")}] [--alias NAME] [--apple] (--dry-run | --request) --json`
 const commands: Record<string, [string, string, string]> = {
   capabilities: [
     "[--json]",
@@ -18,17 +19,28 @@ const commands: Record<string, [string, string, string]> = {
     "discover --request --json",
   ],
   "mcp install": [
-    requestOptions,
-    "Request one calendar and return a local MCP configuration. The owner chooses the calendar if ID is omitted.",
-    "mcp install planner --access busy --dry-run --json",
+    requestOptions("[--client claude-code|codex] "),
+    "Request calendar access for an agent. With --client, add Whenkit to that client after approval. Otherwise return a local MCP configuration. The owner chooses access for each calendar. Use --calendar to offer only one.",
+    "mcp install planner --client claude-code --access busy --request --json",
   ],
   setup: [
     "[--dry-run --json]",
-    "Add an iCal URL, connect Apple Calendar or manage calendar access.",
+    "Connect an agent, change what it can see or disconnect it.",
     "setup",
   ],
+  demo: ["", "See how it works with sample calendars. Needs no permissions.", "demo"],
   ...readHelp,
-  connect: ["apple | ical NAME", "Add a calendar source.", "connect ical Holidays"],
+  connect: [
+    "claude | codex | apple | ical NAME",
+    "Connect an agent or add a calendar source.",
+    "connect claude",
+  ],
+  "connect claude": [
+    "",
+    "Let Claude Code read your calendars after you approve.",
+    "connect claude",
+  ],
+  "connect codex": ["", "Let Codex read your calendars after you approve.", "connect codex"],
   "connect apple": ["", "Authorize the signed macOS companion.", "connect apple"],
   "connect ical": [
     "NAME",
@@ -41,7 +53,7 @@ const commands: Record<string, [string, string, string]> = {
   "agent list": ["[--json]", "List profiles and their access.", "agent list"],
   "agent inspect": ["NAME [--json]", "Review grants for one profile.", "agent inspect personal"],
   "agent add": [
-    "NAME | " + requestOptions,
+    "NAME | " + requestOptions(),
     "Choose grants interactively or request native approval.",
     "agent add planning --access busy --dry-run --json",
   ],
@@ -116,6 +128,7 @@ export function discovery(args: string[], json: boolean) {
         : [
             "Whenkit  ·  Read calendars and find free time",
             "",
+            "See a demo  whenkit demo",
             "Start with  whenkit setup",
             "Then try    whenkit today",
             "            whenkit free --duration 30m --between 09:00-17:00",

@@ -1,13 +1,33 @@
-import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
-import { belongsTo, type Grant } from "@whenkit/core"
+import { belongsTo, type Calendar, type Grant } from "@whenkit/core"
 import { launch } from "@whenkit/eventkit"
 import { z } from "zod"
-import { apple, digest, newOrExisting, saveAgent, type Config } from "./grants.js"
-import { accessModes, grantAccess, type AccessMode } from "./access.js"
+import { apple, digest, newOrExisting, removeProfile, save, saveAgent } from "./grants.js"
+import {
+  addToClient,
+  checkClient,
+  cli,
+  clientCommand,
+  clientTitle,
+  serverCommand,
+} from "./clients.js"
+import {
+  accessChoice,
+  accessLabel,
+  accessMode,
+  accessModes,
+  clientIds,
+  currentMode,
+  nativeApproval,
+  grantAccess,
+  publicGrant,
+  type AccessMode,
+  type ClientId,
+} from "./access.js"
 import { displayCalendar, text } from "./render.js"
 import { app, inventory } from "./providers.js"
+import { chooseGrants } from "./profiles.js"
 import { ClientError } from "./errors.js"
 
 const name = z
@@ -16,7 +36,7 @@ const name = z
   .refine((n) => n !== "personal")
 const options = z
   .strictObject({
-    access: z.enum(accessModes).default("busy"),
+    access: z.preprocess(currentMode, z.enum(accessModes).default("busy")),
     alias: z
       .string()
       .trim()
@@ -31,6 +51,7 @@ const options = z
     request: z.literal(true).optional(),
     "dry-run": z.literal(true).optional(),
     apple: z.literal(true).optional(),
+    client: z.enum(clientIds).optional(),
   })
   .refine((v) => Boolean(v.request) !== Boolean(v["dry-run"]))
 interface Consent {
@@ -38,22 +59,88 @@ interface Consent {
   alias: string
   access: AccessMode | "discover"
   calendars: string[]
+  client?: ClientId
+  current?: (AccessMode | null)[]
 }
 const reply = z.strictObject({
   v: z.literal(1),
   status: z.enum(["approved", "cancelled"]),
   index: z.int().nonnegative().optional(),
+  grants: z
+    .array(z.strictObject({ index: z.int().nonnegative(), access: z.enum(accessModes) }))
+    .optional(),
 })
-async function nativeConsent(prompt: Consent) {
+interface Choice {
+  index: number
+  access?: AccessMode
+  alias?: string
+}
+type Approve = (request: Consent, items: readonly Calendar[]) => Promise<Choice[] | null>
+
+// The window lists calendars by account, so their names need no prefix there.
+export function listRows(items: readonly Calendar[]) {
+  const rows = items.map(({ account, name, color }) => ({
+    group:
+      !account || account === name
+        ? "Subscriptions"
+        : text(
+            account.startsWith(apple.name + " / ") ? account.slice(apple.name.length + 3) : account,
+          ),
+    name: text(name),
+    ...(color ? { color } : {}),
+  }))
+  return rows.map((row, i) => {
+    const same = rows.filter((r) => r.group === row.group && r.name === row.name)
+    return same.length === 1
+      ? row
+      : { ...row, name: row.name + " [" + digest(items[i].ref).slice(-8) + "]" }
+  })
+}
+
+async function nativeConsent(
+  prompt: Consent,
+  items: readonly Calendar[],
+): Promise<Choice[] | null> {
   if (process.platform !== "darwin" || process.arch !== "arm64")
     throw new ClientError(
-      "Native approval requires Apple Silicon. Ask the owner to create a client in a terminal.",
+      "Native approval requires Apple Silicon. Ask the owner to run this in a terminal.",
       3,
       "owner_required",
-      "whenkit agent add " + prompt.name,
+      prompt.client
+        ? "whenkit mcp install " + prompt.name + " --client " + prompt.client + " --request"
+        : "whenkit agent add " + prompt.name,
     )
-  const result = reply.parse(JSON.parse(await launch(app, "consent", JSON.stringify(prompt))))
-  return result.status === "approved" ? (result.index ?? null) : null
+  const result = reply.parse(
+    JSON.parse(
+      await launch(
+        app,
+        "consent",
+        JSON.stringify({
+          ...prompt,
+          rows: listRows(items),
+          ...(prompt.client ? { client: clientTitle(prompt.client) } : {}),
+        }),
+      ),
+    ),
+  )
+  if (result.status !== "approved") return null
+  return result.grants ?? (result.index === undefined ? null : [{ index: result.index }])
+}
+
+// For the owner's own terminal where the approval window is unavailable.
+export const terminalConsent: Approve = async (prompt, items) => {
+  if (prompt.client)
+    console.error(
+      "Saving will also add whenkit to your " + clientTitle(prompt.client) + " settings.",
+    )
+  const grants = await chooseGrants(items, [], prompt.name)
+  return (
+    grants?.map((g) => ({
+      index: items.findIndex((c) => c.ref === g.ref),
+      access: accessMode(g),
+      alias: g.alias,
+    })) ?? null
+  )
 }
 
 function parseRequest(args: string[]) {
@@ -70,12 +157,14 @@ function parseRequest(args: string[]) {
         request: { type: "boolean" },
         "dry-run": { type: "boolean" },
         apple: { type: "boolean" },
+        client: { type: "string" },
       },
     })
     const keys = Object.keys(values)
     if (
       keys.length !== tokens.length ||
-      (discover && keys.some((k) => k !== "request" && k !== "apple"))
+      (discover && keys.some((k) => k !== "request" && k !== "apple")) ||
+      (values.client !== undefined && args[0] !== "mcp")
     )
       throw Error()
     return { discover, label: name.parse(label), ...options.parse(values) }
@@ -89,10 +178,16 @@ function parseRequest(args: string[]) {
   }
 }
 
-export async function requestAccess(
-  args: string[],
-  approve: (request: Consent) => Promise<number | null> = nativeConsent,
-) {
+function distinctLabels(items: readonly Calendar[]) {
+  const labels = items.map(displayCalendar)
+  return labels.map((label, i) =>
+    labels.indexOf(label) === labels.lastIndexOf(label)
+      ? label
+      : label + " [" + digest(items[i].ref).slice(-8) + "]",
+  )
+}
+
+export async function requestAccess(args: string[], approve: Approve = nativeConsent) {
   const input = parseRequest(args)
   const config = newOrExisting()
   if (!input.discover && config.profiles.some((p) => p.label === input.label))
@@ -103,6 +198,7 @@ export async function requestAccess(
       "whenkit agent list",
     )
   const addApple = input.apple && !config.connections.some((c) => c.provider === "apple")
+  const { client } = input
   if (input["dry-run"])
     return {
       outcome: "preview",
@@ -113,7 +209,10 @@ export async function requestAccess(
       requiresApproval: true,
       connectApple: !!addApple,
       needsConnection: !config.connections.length && !addApple,
+      ...(client ? { client, changes: ["Add whenkit to " + clientTitle(client)] } : {}),
     }
+  // Find client problems before asking the owner for anything.
+  if (client) await checkClient(client)
   if (addApple) {
     if (process.platform !== "darwin" || process.arch !== "arm64")
       throw new ClientError(
@@ -149,20 +248,22 @@ export async function requestAccess(
       "unknown_calendar",
       "whenkit discover --request --json",
     )
-  const labels = items.map(displayCalendar)
-  const counts = new Map<string, number>()
-  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
-  const index = await approve({
-    name: input.label,
-    alias: input.alias,
-    access: input.discover ? "discover" : input.access,
-    calendars: labels.map((label, i) =>
-      counts.get(label) === 1 ? label : label + " [" + items[i].id.slice(-8) + "]",
-    ),
-  })
-  if (index === null || !items[index])
+  const choices = await approve(
+    {
+      name: input.label,
+      alias: input.alias,
+      access: input.discover ? "discover" : input.access,
+      calendars: distinctLabels(items),
+      ...(client ? { client } : {}),
+    },
+    items,
+  )
+  const valid =
+    choices?.length &&
+    new Set(choices.map((c) => c.index)).size === choices.length &&
+    choices.every((c) => items[c.index] && (input.discover || c.access))
+  if (!choices || !valid || (input.discover && choices.length !== 1))
     throw new ClientError("No access granted.", 3, "cancelled", "whenkit status --json")
-  const selected = items[index]
   if (newOrExisting().revision !== config.revision)
     throw new ClientError(
       "Configuration changed during approval.",
@@ -171,25 +272,174 @@ export async function requestAccess(
       "whenkit status --json",
     )
   if (input.discover)
-    return { calendars: [{ id: selected.id, name: selected.name, account: selected.account }] }
-  if (addApple && !belongsTo(apple, selected.ref))
-    config.connections = config.connections.filter((c) => c.id !== apple.id)
-  const calendar: Omit<Grant, "ref"> = {
+    return {
+      calendars: choices.map(({ index }) => {
+        const { id, name, account } = items[index]
+        return { id, name, account }
+      }),
+    }
+  // The first calendar keeps the requested alias. Aliases never reveal the real names.
+  const grants = choices.map(({ index, access = input.access, alias }, i): Grant => ({
     id: "cal_" + randomUUID(),
-    alias: input.alias,
-    ...grantAccess(input.access),
+    ref: items[index].ref,
+    alias: alias ?? (i ? input.alias + " " + (i + 1) : input.alias),
+    ...grantAccess(access),
+  }))
+  if (addApple && !grants.some((g) => belongsTo(apple, g.ref)))
+    config.connections = config.connections.filter((c) => c.id !== apple.id)
+  const file = saveAgent(config, input.label, grants, true, client)
+  const server = {
+    ...serverCommand(import.meta.dirname),
+    env: { WHENKIT_TOKEN_FILE: file },
   }
-  const file = saveAgent(config, input.label, [{ ...calendar, ref: selected.ref }], true)
+  if (client) {
+    try {
+      await addToClient(client, server)
+    } catch (error) {
+      removeProfile(newOrExisting(), input.label)
+      throw error
+    }
+  }
   return {
     outcome: "granted",
     name: input.label,
-    calendar,
-    mcpServers: {
-      whenkit: {
-        command: process.execPath,
-        args: [join(import.meta.dirname, "cli.js"), "mcp"],
-        env: { WHENKIT_TOKEN_FILE: file },
-      },
-    },
+    calendars: grants.map(publicGrant),
+    ...(client ? { client } : {}),
+    mcpServers: { whenkit: server },
   }
+}
+
+export function describeAccess(result: Awaited<ReturnType<typeof requestAccess>>) {
+  if (!("client" in result) || !result.client) return JSON.stringify(result)
+  const title = clientTitle(result.client)
+  if ("changes" in result)
+    return [
+      "Preview. Nothing was changed.",
+      "Profile  " + result.name,
+      "Access   " + accessLabel(result.access),
+      "Change   Add whenkit to your " + title + " settings",
+      "Run again with --request to ask for approval.",
+    ].join("\n")
+  if (!("mcpServers" in result)) return JSON.stringify(result)
+  return [
+    "Added whenkit to " + title + ".",
+    "Profile  " + result.name,
+    ...accessModes.flatMap((mode) => {
+      const names = result.calendars.filter((c) => accessMode(c) === mode).map((c) => c.alias)
+      return names.length ? [accessChoice(mode).title + "  ·  " + names.join(", ")] : []
+    }),
+    "Start a new " +
+      title +
+      " session to use it. To undo, run whenkit agent revoke " +
+      result.name +
+      ".",
+  ].join("\n")
+}
+
+// The short path for people: no flags, and busy times unless they choose otherwise.
+export async function connectClient(id: ClientId, approve?: Approve) {
+  const { profiles, connections } = newOrExisting()
+  const title = clientTitle(id)
+  const existing = profiles.find((p) => p.client === id)
+  if (existing)
+    throw new ClientError(title + " is already connected.", 2, "client_configured", "whenkit setup")
+  const base = clientCommand(id)
+  let label = base
+  for (let n = 2; profiles.some((p) => p.label === label); n++) label = base + "-" + n
+  const args = ["mcp", "install", label, "--client", id, "--request"]
+  if (!connections.length && nativeApproval) args.push("--apple")
+  if (nativeApproval) console.error("Answer in the Whenkit window to connect " + title + ".")
+  const ask = approve ?? (nativeApproval ? nativeConsent : terminalConsent)
+  let shared: Shared[] = []
+  await requestAccess(args, async (prompt, items) => {
+    const choices = await ask(prompt, items)
+    if (!choices?.length)
+      throw new ClientError("Nothing was shared.", 3, "cancelled", "whenkit connect " + base)
+    shared = choices.map(({ index, access }) => ({ calendar: items[index], access }))
+    console.error("Adding Whenkit to " + title + "…")
+    return choices
+  })
+  console.error("Connected. " + title + " can see:")
+  showShared(shared)
+  console.error("\nTry it. Open a new " + title + " session and ask:")
+  console.error("  When am I free tomorrow afternoon?")
+  console.error("\nRun " + cli + " setup to change or stop this.")
+  return 0
+}
+
+interface Shared {
+  calendar?: Calendar
+  access?: AccessMode
+}
+// Agents only get aliases. The owner needs the real names to see what was shared.
+function showShared(shared: Shared[]) {
+  for (const mode of accessModes) {
+    const names = shared.flatMap(({ calendar, access }) =>
+      calendar && access === mode ? [displayCalendar(calendar)] : [],
+    )
+    if (names.length) console.error("  " + accessChoice(mode).title + "  ·  " + names.join(", "))
+  }
+}
+
+export async function changeAccess(label: string, approve?: Approve) {
+  const config = newOrExisting()
+  const profile = config.profiles.find((p) => p.label === label)
+  if (!profile?.client)
+    throw new ClientError("Unknown agent.", 2, "invalid_profile", "whenkit setup")
+  const title = clientTitle(profile.client)
+  const items = await inventory(config)
+  const previous = items.map((c) => profile.grants.find((g) => g.ref === c.ref))
+  let grants: Grant[] | undefined
+  if (!approve && !nativeApproval) grants = await chooseGrants(items, profile.grants, label)
+  else {
+    if (!approve) console.error("Choose what " + title + " can see in the Whenkit window.")
+    const choices = await (approve ?? nativeConsent)(
+      {
+        name: label,
+        alias: "Calendar",
+        access: "busy",
+        calendars: distinctLabels(items),
+        client: profile.client,
+        current: previous.map((g) => (g ? accessMode(g) : null)),
+      },
+      items,
+    )
+    const aliases = new Set(previous.map((g) => g?.alias))
+    const nextAlias = () => {
+      let alias = "Calendar"
+      for (let n = 2; aliases.has(alias); n++) alias = "Calendar " + n
+      aliases.add(alias)
+      return alias
+    }
+    // Kept calendars keep their ID and alias, so the agent still recognizes them.
+    grants = choices?.flatMap(({ index, access }) => {
+      const calendar = items[index]
+      if (!calendar || !access) return []
+      const old = previous[index]
+      return {
+        id: old?.id ?? "cal_" + randomUUID(),
+        ref: calendar.ref,
+        alias: old?.alias ?? nextAlias(),
+        ...grantAccess(access),
+      }
+    })
+  }
+  if (!grants?.length)
+    throw new ClientError(
+      "Nothing changed. To stop sharing, choose Disconnect.",
+      3,
+      "cancelled",
+      "whenkit setup",
+    )
+  // Saving fails if anything else changed the configuration in the meantime.
+  profile.grants = grants as typeof profile.grants
+  save(config)
+  console.error("Saved. " + title + " can now see:")
+  showShared(
+    grants.map((g) => ({
+      calendar: items.find((c) => c.ref === g.ref),
+      access: accessMode(g),
+    })),
+  )
+  return 0
 }

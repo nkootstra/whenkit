@@ -6,9 +6,9 @@ import { newOrExisting } from "./grants.js"
 import { readInput } from "./reads.js"
 import { client, fetchLocal } from "./client.js"
 import { listen } from "./server.js"
-import { ClientError, invalidOptions } from "./errors.js"
+import { ClientError, invalidOptions, notConnected } from "./errors.js"
 import { directRead } from "./direct.js"
-import { requestAccess } from "./onboarding.js"
+import { changeAccess, describeAccess, requestAccess, terminalConsent } from "./onboarding.js"
 import { version } from "./help.js"
 import { isReadCommand } from "./read-commands.js"
 
@@ -79,7 +79,7 @@ export async function execute(args: string[], plain: string[], json: boolean) {
   }
   if (cmd === "mcp" && action !== "install") {
     if (args.length !== 1) throw invalidOptions(cmd)
-    await (await import("./mcp.js")).mcp(fetch)
+    await (await import("./mcp.js")).mcp(scoped ? fetch : notConnected)
     return 0
   }
   if (scoped)
@@ -113,12 +113,16 @@ export async function execute(args: string[], plain: string[], json: boolean) {
     (cmd === "mcp" && action === "install") ||
     (cmd === "agent" && action === "add" && plain.length > 3)
   ) {
-    if (!json) throw invalidOptions(cmd)
-    console.log(JSON.stringify(await requestAccess(plain)))
+    const readable = !json && cmd === "mcp" && plain.some((a) => /^--client(=|$)/.test(a))
+    if (!json && !readable) throw invalidOptions(cmd)
+    const result = await (readable && interactive && !nativeApproval
+      ? requestAccess(plain, terminalConsent)
+      : requestAccess(plain))
+    console.log(readable ? describeAccess(result) : JSON.stringify(result))
     return 0
   }
   if (cmd === "agent" && (action === "list" || action === "inspect"))
-    return inspectProfiles(plain, json)
+    return inspectProfiles(plain, json, interactive)
   if (cmd === "connections" && plain.length === 1)
     return connectionCommand(plain, interactive, json)
   if (["doctor", "auth", "probe", "connect", "disconnect", "connections"].includes(cmd)) {
@@ -143,6 +147,12 @@ export async function execute(args: string[], plain: string[], json: boolean) {
       const selection = await setupMenu(nativeApproval)
       return "exit" in selection ? selection.exit : administer(args, selection.subscription)
     }
+    if (
+      action === "edit" &&
+      plain.length === 3 &&
+      newOrExisting().profiles.some((p) => p.label === plain[2] && p.client)
+    )
+      return changeAccess(plain[2])
     return administer(args)
   }
   if (cmd === "serve" && args.length === 1) await serve()

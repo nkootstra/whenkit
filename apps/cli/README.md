@@ -1,10 +1,16 @@
 # Whenkit
 
-Read Apple Calendar and iCalendar subscriptions. Find available time across selected calendars. Give each agent its own view. Whenkit cannot change events or publish calendars.
+Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit reads Apple Calendar and iCalendar subscriptions. It cannot change events or publish calendars.
+
+```sh
+npx whenkit setup
+```
+
+Pick your agent and answer one question. Then open a new session in that agent and ask “When am I free tomorrow afternoon?” To see how it works first, run `npx whenkit demo`. It uses sample calendars and needs no permissions.
 
 ## Start in a terminal
 
-Use the local beta with Node 22.23.4 or later on macOS or Linux.
+Use Node.js 22.23.4 or later on macOS or Linux. Use `npx whenkit` wherever this guide shows `whenkit`.
 
 ```sh
 whenkit setup
@@ -28,18 +34,18 @@ To remove all access for an existing profile, clear all calendars or set each on
 | Choice | Visible information |
 | --- | --- |
 | Off | Nothing |
-| Busy | Occupied times |
-| Agenda | Titles, dates and times |
-| Travel | Agenda plus locations and coordinates when available |
-| Details | Travel plus organizer, invitees, email addresses, RSVP status, meeting and event links, and notes |
+| Busy times | Occupied times |
+| Titles | Titles, dates and times |
+| Locations | Titles plus locations and coordinates when available |
+| Everything | Locations plus organizer, invitees, email addresses, RSVP status, meeting and event links, and notes |
 
-Existing permissions stay unchanged until you edit them. To add Details for yourself, run `whenkit setup`, choose **Configure existing calendars**, and select every calendar you want to keep. Choose **Details** only for calendars where you want these fields. Use `whenkit agent edit NAME` to change an agent’s grants separately.
+Existing permissions stay unchanged until you edit them. To add Everything for yourself, run `whenkit setup`, choose **Configure existing calendars**, and select every calendar you want to keep. Choose **Everything** only for calendars where you want these fields. Use `whenkit agent edit NAME` to change an agent’s grants separately.
 
-With Details, `today`, `tomorrow`, `week` and `next` show the extra fields when available. JSON and MCP events use `details.organizer`, `details.attendees`, `details.meetingUrl`, `details.eventUrl` and `details.notes`. Participants can include a name, email, role, response status and a current-user flag. A provider can omit or hide these values. An absent guest list does not prove that nobody was invited.
+With Everything, `today`, `tomorrow`, `week` and `next` show the extra fields when available. JSON and MCP events use `details.organizer`, `details.attendees`, `details.meetingUrl`, `details.eventUrl` and `details.notes`. Participants can include a name, email, role, response status and a current-user flag. A provider can omit or hide these values. An absent guest list does not prove that nobody was invited.
 
-Whenkit prefers an explicit HTTPS conference link. It also recognizes common Google Meet, Zoom, Teams and Webex links in the event URL, location, notes or title. It never opens links or downloads attachments. Recognized meeting links in titles and locations are masked for lower access levels. Other sensitive text can still appear in those fields. Choose Busy if titles are private. Notes and links may include passwords. Share Details only with trusted clients.
+Whenkit prefers an explicit HTTPS conference link. It also recognizes common Google Meet, Zoom, Teams and Webex links in the event URL, location, notes or title. It never opens links or downloads attachments. Recognized meeting links in titles and locations are masked for lower access levels. Other sensitive text can still appear in those fields. Choose Busy times if titles are private. Notes and links may include passwords. Share Everything only with trusted clients.
 
-Travel does not calculate routes. Busy times can reveal patterns.
+Locations does not calculate routes. Busy times can reveal patterns.
 
 Personal reads run directly in your terminal. Keep `WHENKIT_TOKEN` unset for owner commands. A token always selects client access. Scripts, pipes and redirected reads require a scoped credential. Keep both WHENKIT_TOKEN and WHENKIT_TOKEN_FILE unset in the owner terminal.
 
@@ -75,6 +81,35 @@ Each time query fetches the selected feeds again. The server sees these requests
 
 After adding a source, run `whenkit setup` to select calendars. To remove a connection, first edit or revoke the profiles that use it. Then run `whenkit disconnect ID`. Removing Apple Calendar leaves macOS permissions unchanged. Restart any running service after connection changes.
 
+## Add Whenkit to Claude Code or Codex
+
+Keep the `claude` or `codex` command on your PATH. On Apple Silicon, Whenkit connects Apple Calendar in the same step. Elsewhere, connect a calendar subscription first.
+
+```sh
+whenkit connect claude
+whenkit connect codex
+```
+
+`whenkit setup` shows each agent it finds and what it can see. Choose one to connect it, change its access or disconnect it. Other calendar settings are under **Calendars and more…**. To choose the profile name or request another access level, use the longer command. Replace `--request` with `--dry-run` to preview it.
+
+```sh
+whenkit mcp install codex --client codex --access titles --request
+```
+
+On Apple Silicon, Whenkit asks one question, such as “Let Claude Code see when you’re busy, so it can find free time?”. **Allow All** grants the requested access to every connected calendar. **Choose Calendars…** opens a list with every calendar ticked. Clear the ones you want to keep private, then choose one access level for the rest. Tick **Different access per calendar** to set each one. The button shows how many calendars you are about to share. A request for Everything always opens the list with nothing ticked.
+
+Commands take `busy`, `titles`, `locations` or `everything`. The older names `agenda`, `travel` and `details` still work.
+
+The agent sees the first calendar under the `--alias` name and the others as `NAME 2`, `NAME 3` and so on. It never sees the real calendar names. Use `whenkit agent edit claude` to rename them.
+
+On Linux and Intel Macs, run the same command in a terminal without `--json`. Whenkit asks the same questions there.
+
+After you approve, Whenkit runs the client's own `mcp add` command for your user account and checks the result. If the client does not accept the entry, Whenkit removes the new profile and its credential.
+
+Whenkit stops before asking for approval if the client already has a `whenkit` server. The exception is an entry that starts Whenkit without a credential. Setup replaces it with a connected one. Each client holds one, so revoke the old profile first. `whenkit agent list` shows each client as connected, missing or changed, with the access for each calendar. `whenkit agent revoke claude` removes the profile and its entry. If you changed the entry to use another credential, Whenkit leaves it alone.
+
+Profiles added with `--client` need this version or later. An older Whenkit cannot read a configuration that contains one.
+
 ## Agent-assisted setup on macOS
 
 Use the signed build on Apple Silicon. An agent can check readiness and preview its request without reading events or prompting the owner.
@@ -93,11 +128,11 @@ To ask the owner to approve the request, use the following command.
 whenkit mcp install planner --alias Schedule --access busy --request --json
 ```
 
-The owner selects one calendar in Whenkit. Busy access shares times only. Agenda adds titles. Travel adds locations and coordinates. Use `--access details` only with approval to share participant data, links and notes. Check the requested profile and permissions. The caller chooses its profile name. Whenkit cannot verify the caller's identity.
+The owner chooses access for each calendar in Whenkit and can grant more or less than requested. The result lists the granted `calendars`. `busy` shares times only. `titles` adds titles. `locations` adds locations and coordinates. Use `--access everything` only with approval to share participant data, links and notes. Check the requested profile and permissions. The caller chooses its profile name. Whenkit cannot verify the caller's identity.
 
 Add `--apple` to connect Apple Calendar on first use. macOS permission is separate from the profile grant. For an existing subscription, select the feed from the same menu. Use `whenkit discover --request --json` only if you want to disclose one calendar name and account before granting access. Supply the returned ID with `--calendar ID` to target that calendar. Discovery alone does not grant event access.
 
-On approval, the command creates a local profile and returns an MCP server entry under `mcpServers.whenkit`. Add that entry to the intended client. Whenkit leaves other applications' settings alone. The entry points to a plain text credential file in the owner's private directory. Protect the file and its path. Keep the installation in place. File credentials work without a running service.
+On approval, the command creates a local profile and returns an MCP server entry under `mcpServers.whenkit`. Add that entry to the intended client. Whenkit changes another application's settings only when you pass `--client`. The entry points to a plain text credential file in the owner's private directory. Protect the file and its path. Keep the installation in place. If you ran Whenkit through `npx`, the entry starts the same version through `npx` instead. File credentials work without a running service.
 
 With the returned environment, use `whenkit status --json` to check authorization and `whenkit discover --json` to list granted aliases. Scoped checks verify access to the profile. The owner can run `whenkit doctor --json` to check upstream connections. Use `whenkit agent revoke planner` in the owner terminal to remove the profile and file.
 

@@ -39,7 +39,9 @@ export async function launch(app: string, mode: Mode, request?: string) {
       if (!(error instanceof Error && "code" in error && error.code === 1)) throw error
     }
     const { size } = await stat(file)
-    if (!size || size > 1024) throw Error("Invalid companion reply size")
+    // Consent replies list one entry per approved calendar.
+    if (!size || size > (mode === "consent" ? 65_536 : 1024))
+      throw Error("Invalid companion reply size")
     return await readFile(file, "utf8")
   } finally {
     await rm(dir, { recursive: true })

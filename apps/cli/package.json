@@ -1,6 +1,7 @@
 {
   "name": "whenkit",
   "version": "0.1.1",
+  "mcpName": "io.github.nkootstra/whenkit",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -42,5 +43,18 @@
     "@whenkit/ical": "*",
     "esbuild": "0.28.2"
   },
-  "description": "Find free time across iCalendar subscriptions and Apple Calendar."
+  "description": "Let Claude Code and Codex find free time in your calendar. You choose what each one can see.",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "calendar",
+    "apple-calendar",
+    "icalendar",
+    "ics",
+    "claude-code",
+    "codex",
+    "availability",
+    "cli"
+  ]
 }

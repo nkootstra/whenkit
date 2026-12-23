@@ -73,5 +73,10 @@ test("the adapter enforces grants and revocation on an open reader connection", 
   assert.equal(error.code, "coverage_incomplete")
   corrupt = false
   assert.deepEqual(await runtime.runPromise(reader.inventory), [calendar])
+  response = {
+    status: "ok",
+    calendars: [{ name: "Office", account: "Work", key, color: "#1badf8" }],
+  }
+  assert.deepEqual(await runtime.runPromise(reader.inventory), [{ ...calendar, color: "#1badf8" }])
   assert.equal(peers.length, 2)
 })

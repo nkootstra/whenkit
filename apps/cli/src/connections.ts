@@ -21,6 +21,10 @@ import {
 import { text } from "./render.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm, question } from "./prompt.js"
+import { clientFor, clientTitle, installedClients } from "./clients.js"
+import { changeAccess, connectClient } from "./onboarding.js"
+import { revokeProfile } from "./profiles.js"
+import { accessChoice, accessMode, clientIds, type ClientId } from "./access.js"
 
 async function native(args: string[], interactive: boolean, silent = false) {
   const major =
@@ -85,6 +89,8 @@ export async function connectionCommand(args: string[], interactive: boolean, js
       "whenkit connect ical Holidays",
     )
   if (!interactive) throw new ClientError("Use an interactive terminal.", 2)
+  const client = cmd === "connect" && args.length === 2 ? clientFor(kind) : undefined
+  if (client) return connectClient(client)
   if (
     (cmd === "auth" && args.length === 1) ||
     (cmd === "connect" && kind === "apple" && args.length === 2)
@@ -195,36 +201,112 @@ const setupLabels = {
   ical: "Add an iCal subscription",
   manage: "Manage existing connections",
 }
+type Action = keyof typeof setupLabels
 function actions(config: Config, appleAvailable: boolean) {
-  const choices: (keyof typeof setupLabels)[] = []
+  const choices: Action[] = []
   if (config.connections.length) choices.push("configure")
   if (appleAvailable) choices.push("apple")
   choices.push("ical")
   if (config.connections.length) choices.push("manage")
   return choices
 }
-export function setupChoices(config: Config, appleAvailable: boolean) {
-  return actions(config, appleAvailable).map((key) => setupLabels[key])
+
+// Agents on this machine, plus any still connected after their command was removed.
+function agents(config: Config) {
+  const installed = installedClients()
+  return clientIds.flatMap((id) => {
+    const profile = config.profiles.find((p) => p.client === id)
+    if (!profile && !installed.includes(id)) return []
+    return { id, profile, title: agentLabel(id, profile) }
+  })
 }
-export async function setupMenu(
-  appleAvailable: boolean,
-): Promise<{ exit: number } | { subscription?: string }> {
+function agentLabel(id: ClientId, profile?: Config["profiles"][number]) {
+  if (!profile) return "Connect " + clientTitle(id)
+  const modes = new Set(profile.grants.map(accessMode))
+  const [mode] = modes
+  const count = profile.grants.length
+  return (
+    clientTitle(id) +
+    "  ·  " +
+    (modes.size === 1 ? accessChoice(mode).title : "Mixed access") +
+    " on " +
+    count +
+    (count === 1 ? " calendar" : " calendars")
+  )
+}
+export function setupChoices(config: Config, appleAvailable: boolean) {
+  return [
+    ...agents(config).map((agent) => agent.title),
+    ...actions(config, appleAvailable).map((key) => setupLabels[key]),
+  ]
+}
+
+type SetupResult = { exit: number } | { subscription?: string }
+export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
   while (true) {
     const config = newOrExisting()
-    const choices = actions(config, appleAvailable)
+    const found = agents(config)
+    if (!found.length) return (await calendarMenu(appleAvailable, "Cancel")) ?? { exit: 0 }
+    console.error("↑↓ Move  ·  Enter Select  ·  Esc Cancel")
+    const choice = await choose(
+      Prompt.Select<(typeof found)[number] | "more" | "done">({
+        message: "What would you like to do?",
+        choices: [
+          ...found.map((agent) => ({ title: agent.title, value: agent })),
+          { title: "Calendars and more…", value: "more" },
+          { title: "Done", value: "done" },
+        ],
+      }),
+    )
+    if (choice === "done") return { exit: 0 }
+    if (choice === "more") {
+      const result = await calendarMenu(appleAvailable, "Back")
+      if (result) return result
+      continue
+    }
+    if (!choice.profile) {
+      // Apple Calendar connects as part of the approval. Elsewhere, start with a subscription.
+      if (!config.connections.length && !appleAvailable) {
+        const name = await ask("First, name a calendar subscription (for example, Work):")
+        if (!name) continue
+        await addSubscription(config, name)
+      }
+      return { exit: await connectClient(choice.id) }
+    }
+    const next = await choose(
+      Prompt.Select({
+        message: choice.title,
+        choices: [
+          { title: "Change access", value: "change" },
+          { title: "Disconnect", value: "disconnect" },
+          { title: "Back", value: "back" },
+        ],
+      }),
+    )
+    if (next === "change") return { exit: await changeAccess(choice.profile.label) }
+    if (next === "disconnect") return { exit: await revokeProfile(config, choice.profile.label) }
+  }
+}
+
+async function calendarMenu(
+  appleAvailable: boolean,
+  leave: string,
+): Promise<SetupResult | undefined> {
+  while (true) {
+    const config = newOrExisting()
     console.error("↑↓ Move  ·  Enter Select  ·  Esc Cancel")
     const action = await choose(
       Prompt.Select({
         message: "What would you like to do?",
         choices: [
-          ...choices.map((value) => ({ value, title: setupLabels[value] })),
-          { value: "cancel", title: "Cancel" },
+          ...actions(config, appleAvailable).map((value) => ({ value, title: setupLabels[value] })),
+          { value: "cancel" as const, title: leave },
         ],
       }),
     )
     switch (action) {
       case "cancel":
-        return { exit: 0 }
+        return undefined
       case "configure":
         return {}
       case "apple": {

@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { calendarRef, Grant } from "@whenkit/core"
 import { ClientError } from "./errors.js"
+import { clientIds, type ClientId } from "./access.js"
 import { Schema } from "effect"
 
 const grant = z
@@ -23,6 +24,7 @@ const Profile = z
   .strictObject({
     label: z.string().trim().min(1).max(80),
     credential: z.uuid().optional(),
+    client: z.enum(clientIds).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     grants: z.array(grant).nonempty(),
   })
@@ -121,7 +123,7 @@ export function saveSecret(id: string, value: string) {
   verifyOwner(directory, "directory")
   writeFileSync(secretFile(id), value, { mode: 0o600, flag: "wx" })
 }
-const credentialPath = (id: string) => join(directory, z.uuid().parse(id) + ".token")
+export const credentialPath = (id: string) => join(directory, z.uuid().parse(id) + ".token")
 
 export function credentialProfile(config: Config, file: string) {
   const profile = config.profiles.find(
@@ -144,11 +146,17 @@ export function credentialProfile(config: Config, file: string) {
   )
 }
 
-export function saveAgent(config: Config, label: string, grants: Grant[], local: boolean) {
+export function saveAgent(
+  config: Config,
+  label: string,
+  grants: Grant[],
+  local: boolean,
+  client?: ClientId,
+) {
   const token = randomBytes(32).toString("base64url")
   const credential = local ? randomUUID() : undefined
   const file = credential && credentialPath(credential)
-  config.profiles.push({ label, grants, digest: digest(token), credential })
+  config.profiles.push({ label, grants, digest: digest(token), credential, client })
   if (file) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     verifyOwner(directory, "directory")

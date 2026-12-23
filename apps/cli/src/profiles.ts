@@ -4,7 +4,21 @@ import type { Calendar, Grant } from "@whenkit/core"
 import { inventory } from "./providers.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm } from "./prompt.js"
-import { newOrExisting, removeProfile, save, saveAgent, type Config } from "./grants.js"
+import {
+  credentialPath,
+  newOrExisting,
+  removeProfile,
+  save,
+  saveAgent,
+  type Config,
+} from "./grants.js"
+import {
+  clientState,
+  clientStates,
+  clientTitle,
+  removeCommand,
+  removeFromClient,
+} from "./clients.js"
 import {
   accessModes,
   accessMode,
@@ -15,7 +29,7 @@ import {
 } from "./access.js"
 import { displayCalendar, text } from "./render.js"
 
-async function chooseGrants(
+export async function chooseGrants(
   items: readonly Calendar[],
   previous: Grant[],
   label: string,
@@ -113,12 +127,35 @@ function reviewGrant(g: Grant, name?: string) {
   return alias + accessLabel(accessMode(g))
 }
 
-async function revokeProfile(config: Config, label: string) {
+export async function revokeProfile(config: Config, label: string) {
+  const client = config.profiles.find((p) => p.label === label)?.client
   const warning = label === "personal" ? "" : " and invalidate its token"
-  if (!(await confirm("Remove all calendar access for " + text(label) + warning + "?")))
+  const prompt = client
+    ? "Stop sharing your calendars with " + clientTitle(client) + "?"
+    : "Remove all calendar access for " + text(label) + warning + "?"
+  if (!(await confirm(prompt)))
     throw new ClientError("No changes saved.", 2, "cancelled", "whenkit agent list")
+  const profile = config.profiles.find((p) => p.label === label)
   removeProfile(config, label)
-  console.error("Revoked access for " + text(label) + ". Connections remain available.")
+  console.error(
+    client
+      ? clientTitle(client) + " can no longer see your calendars."
+      : "Revoked access for " + text(label) + ". Connections remain available.",
+  )
+  if (profile?.client && profile.credential) {
+    const title = clientTitle(profile.client)
+    try {
+      if (await removeFromClient(profile.client, credentialPath(profile.credential)))
+        console.error("Removed whenkit from " + title + ".")
+    } catch {
+      console.error(
+        "Could not update " +
+          title +
+          ". To remove the unused entry, run " +
+          removeCommand(profile.client),
+      )
+    }
+  }
   return 0
 }
 
@@ -209,18 +246,32 @@ export async function administer(args: string[], subscription?: string) {
   return 0
 }
 
-export function inspectProfiles(args: string[], json: boolean) {
+// Real names are for the owner's terminal only. Without them, the list still shows aliases.
+async function calendarNames(config: Config) {
+  try {
+    return new Map((await inventory(config)).map((c) => [c.ref, displayCalendar(c)]))
+  } catch {
+    return new Map<string, string>()
+  }
+}
+
+export async function inspectProfiles(args: string[], json: boolean, owner = false) {
   const config = newOrExisting()
   const [, action, name] = args
   const inspect = action === "inspect"
   if (args.length !== (inspect ? 3 : 2))
     throw new ClientError("Check the profile name.", 2, "invalid_arguments", "whenkit agent --help")
-  const profiles = config.profiles
-    .filter((p) => !inspect || p.label === name)
-    .map((p) => ({
-      label: p.label,
-      grants: p.grants.map(publicGrant),
-    }))
+  const profiles = await Promise.all(
+    config.profiles
+      .filter((p) => !inspect || p.label === name)
+      .map(async ({ label, grants, client, credential }) => ({
+        label,
+        grants: grants.map(publicGrant),
+        ...(client && credential
+          ? { client, clientStatus: await clientState(client, credentialPath(credential)) }
+          : {}),
+      })),
+  )
   if (inspect && !profiles.length)
     throw new ClientError("Unknown profile.", 2, "unknown_profile", "whenkit agent list")
   if (json)
@@ -232,17 +283,29 @@ export function inspectProfiles(args: string[], json: boolean) {
   else {
     if (!profiles.length) console.log("No profiles. Run whenkit setup.")
     if (config.paused) console.log("Reads paused. Run whenkit resume.")
+    const named = owner && profiles.some((p) => p.label !== "personal")
+    const names = named ? await calendarNames(config) : new Map<string, string>()
+    const refs = new Map(config.profiles.flatMap((p) => p.grants.map((g) => [g.id, g.ref])))
     for (const p of profiles) {
       console.log(
         text(p.label) +
           "  ·  " +
           p.grants.length +
           " calendar" +
-          (p.grants.length === 1 ? "" : "s"),
+          (p.grants.length === 1 ? "" : "s") +
+          (p.client && p.clientStatus
+            ? "  ·  " + clientTitle(p.client) + " (" + clientStates[p.clientStatus] + ")"
+            : ""),
       )
-      if (inspect)
-        for (const g of p.grants)
-          console.log("  " + text(g.alias) + "  ·  " + accessChoice(accessMode(g)).description)
+      for (const g of p.grants) {
+        const name = names.get(refs.get(g.id) ?? "")
+        const alias = text(g.alias)
+        const shown = name && name !== alias ? name + " (shown as " + alias + ")" : alias
+        const mode = accessMode(g)
+        console.log(
+          "  " + shown + "  ·  " + (inspect ? accessLabel(mode) : accessChoice(mode).title),
+        )
+      }
     }
   }
   return 0

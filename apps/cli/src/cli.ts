@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { accessModes, accessQuestion, nativeApproval } from "./access.js"
+import { accessModes, accessQuestion, clientIds, nativeApproval } from "./access.js"
 import { calendarTools } from "./tools.js"
 import { discovery, version } from "./help.js"
 import { ClientError, invalidOptions, report } from "./errors.js"
@@ -19,11 +19,17 @@ async function main(args: string[], json: boolean) {
         nativeApproval,
         access: accessModes,
         accessQuestion,
+        clients: clientIds,
         readOnly: true,
         tools: calendarTools.map((tool) => tool.name),
         onboarding: ["status", "setup --dry-run", "discover", "agent add", "mcp install", "doctor"],
       }),
     )
+    return 0
+  }
+  if (cmd === "demo") {
+    if (args.length !== 1) throw invalidOptions(cmd)
+    await (await import("./demo.js")).demo()
     return 0
   }
   const { execute } = await import("./commands.js")

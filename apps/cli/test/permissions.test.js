@@ -6,6 +6,11 @@ import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
+// Setup lists installed agents first. Hide any on this machine to keep the menu order fixed.
+const withoutClients = process.env.PATH.split(":")
+  .filter((dir) => !["claude", "codex"].some((name) => existsSync(join(dir, name))))
+  .join(":")
+
 function fixture(t) {
   const HOME = mkdtempSync("/tmp/wk-permissions-")
   t.after(() => rmSync(HOME, { recursive: true }))
@@ -28,7 +33,7 @@ function fixture(t) {
     }),
     { mode: 0o600 },
   )
-  const env = { ...coverage, PATH: process.env.PATH, HOME, TERM: "xterm" }
+  const env = { ...coverage, PATH: withoutClients, HOME, TERM: "xterm" }
   return env
 }
 
@@ -233,9 +238,9 @@ test("details is an explicit per-calendar choice and downgrading removes it", (t
   )
   const changed = run("", "")
   assert.equal(changed.status, 0)
-  assert.match(saved.stdout, /Add.*Family.*Details/)
-  assert.match(changed.stdout, /Change.*Family.*Details.*Travel/)
-  assert.match(changed.stdout, /Keep.*Work.*Travel/)
+  assert.match(saved.stdout, /Add.*Family.*Everything/)
+  assert.match(changed.stdout, /Change.*Family.*Everything.*Locations/)
+  assert.match(changed.stdout, /Keep.*Work.*Locations/)
   assert.deepEqual(
     inspect().map((g) => g.details),
     [undefined, undefined],
@@ -280,8 +285,8 @@ test("the review defaults to no and leaves the saved profile untouched", (t) => 
     ["y/N", ""],
   ])
   assert.equal(r.status, 2, r.stdout + r.stderr)
-  assert.match(r.stdout, /Work.*Busy times only/)
-  assert.doesNotMatch(r.stdout, /Family.*Busy times only/)
+  assert.match(r.stdout, /Work.*Busy times/)
+  assert.doesNotMatch(r.stdout, /Family.*Busy times/)
   assert.equal(readFileSync(path, "utf8"), before)
 })
 
@@ -315,7 +320,7 @@ test("turning off the last calendar requires confirmation and only removes that 
   assert.equal(readFileSync(path, "utf8"), before)
   const result = setup(env, [...steps, ["y/N", "yes"]])
   assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.match(result.stdout, /Remove.*Office.*Busy times only/)
+  assert.match(result.stdout, /Remove.*Office.*Busy times/)
   const saved = JSON.parse(readFileSync(path, "utf8"))
   assert.deepEqual(saved.profiles, [agent])
   assert.deepEqual(saved.connections, config.connections)

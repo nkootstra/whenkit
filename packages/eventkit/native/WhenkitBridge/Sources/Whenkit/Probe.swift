@@ -35,6 +35,7 @@ struct Reply: Encodable {
     let status: String
     var counts: [Int]? = nil
     var index: Int? = nil
+    var grants: [Consent.Choice]? = nil
 }
 
 func permission() -> String {

@@ -31,3 +31,13 @@ export function report(error: unknown, json: boolean) {
   )
   return failure.exit
 }
+
+// Reaches the agent as a tool error, so it tells the person what to do.
+export async function notConnected(): Promise<never> {
+  throw new ClientError(
+    "Whenkit is not connected to this app yet. Ask the user to run `npx whenkit setup` in a terminal, connect this app, then start a new session.",
+    3,
+    "not_connected",
+    "npx whenkit setup",
+  )
+}

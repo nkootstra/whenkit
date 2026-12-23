@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import EventKit
 import CoreLocation
@@ -34,6 +35,13 @@ private struct InventoryItem: Encodable {
     let key: CalendarKey
     let name: String
     let account: String
+    let color: String?
+}
+
+func hexColor(_ color: NSColor?) -> String? {
+    guard let rgb = color?.usingColorSpace(.sRGB) else { return nil }
+    let parts = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+    return "#" + parts.map { String(format: "%02x", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
 }
 
 private struct CalendarResult: Encodable {
@@ -79,7 +87,7 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     let calendars = store.calendars(for: .event)
     if request.op == "inventory" {
         return Response(id: id, calendars: calendars.map {
-            InventoryItem(key: $0.key, name: $0.title, account: $0.source.title)
+            InventoryItem(key: $0.key, name: $0.title, account: $0.source.title, color: hexColor($0.color))
         })
     }
     let incomplete = Response(id: id, status: "incomplete")

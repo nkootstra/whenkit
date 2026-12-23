@@ -38,7 +38,7 @@ test("companion consent files are private and removed even when the reply is inv
   assert.equal(await ask(), cancelled)
   assert.deepEqual(commands, ["/usr/bin/codesign", "/usr/bin/open"])
   assert.ok(files.every((path) => !existsSync(path)))
-  reply = "x".repeat(1025)
+  reply = "x".repeat(65_537)
   await assert.rejects(ask(), /Invalid companion reply size/)
   assert.ok(files.every((path) => !existsSync(path)))
 })

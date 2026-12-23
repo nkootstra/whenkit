@@ -1,14 +1,45 @@
 # Whenkit
 
-Find free time across Apple Calendar and iCalendar subscriptions. Whenkit reads events without changing them. You choose what you and each local agent can see on each calendar.
-
-## Get started
-
-Use Node.js 22.23.4 or later with npm on macOS or Linux. Run the [published CLI](https://www.npmjs.com/package/whenkit) in an interactive terminal. You do not need a global install or Xcode.
+Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit is read-only.
 
 ```sh
 npx whenkit setup
 ```
+
+<img src="docs/images/approval.png" width="260" alt="The Whenkit approval window. It asks: Let Claude Code see when you’re busy, so it can find free time? The buttons are Allow All 12 Calendars, Choose Calendars and Don’t Allow.">
+
+Pick your agent and answer one question. Then open a new session in that agent and ask “When am I free tomorrow afternoon?”
+
+To see how it works first, run the demo. It uses sample calendars and needs no permissions.
+
+```sh
+npx whenkit demo
+```
+
+```text
+Your day tomorrow
+  09:30–10:00  Team standup
+  11:00–12:30  Design review
+  13:30–14:15  Dentist
+  15:00–16:00  Interview with Sam
+
+What an agent sees with Busy times
+  09:30–10:00  Busy
+  11:00–12:30  Busy
+  13:30–14:15  Busy
+  15:00–16:00  Busy
+
+You ask: When am I free tomorrow afternoon?
+  12:30–13:30  Free
+  14:15–15:00  Free
+  16:00–18:00  Free
+```
+
+You need Node.js 22.23.4 or later on macOS or Linux. Apple Calendar needs macOS 14 or later on Apple Silicon. Calendar subscriptions work on macOS and Linux. On Linux and Intel Macs, Whenkit asks the question in the terminal.
+
+## Read your calendar in the terminal
+
+You can also use Whenkit without an agent. Run `npx whenkit setup` and choose **Calendars and more…**. If Whenkit finds no agent, setup opens this menu directly.
 
 Choose a source. Run setup again to add another source. You can use both together.
 
@@ -20,10 +51,10 @@ Use ↑ and ↓ to move. Press Space to select calendars, then Enter to continue
 | Access | What you can see |
 | --- | --- |
 | Off | Nothing |
-| Busy | Occupied times only |
-| Agenda | Event titles, dates and times |
-| Travel | Agenda plus locations and coordinates when available |
-| Details | Travel plus organizer, invitees, email addresses, RSVP status, meeting links, event links and notes when available |
+| Busy times | Occupied times only |
+| Titles | Event titles, dates and times |
+| Locations | Titles plus locations and coordinates when available |
+| Everything | Locations plus organizer, invitees, email addresses, RSVP status, meeting links, event links and notes when available |
 
 Press Enter to keep each suggested alias or type a new one. Review the changes and type `y` to save. Pressing Enter at the confirmation leaves your permissions unchanged.
 
@@ -32,7 +63,7 @@ npx whenkit calendars
 npx whenkit today
 ```
 
-Check that each selected calendar appears with its alias, access level and ID. To change access later, run setup and choose **Configure existing calendars**. Select every calendar you want to keep.
+Check that each selected calendar appears with its alias, access level and ID. To change access later, run setup and choose **Calendars and more…**, then **Configure existing calendars**. Select every calendar you want to keep.
 
 ## Find free time
 
@@ -55,13 +86,20 @@ See [daily commands](apps/cli/README.md#daily-commands) for time zones, buffers 
 
 ## Agent setup
 
-Local agents can use the CLI, HTTP or MCP. Each agent needs its own permissions. To preview a request for busy times without reading events or granting access, run this command.
+Run `npx whenkit setup` and choose **Connect Claude Code** or **Connect Codex**. You can also connect one directly. Each agent gets its own permissions.
 
 ```sh
-npx whenkit mcp install planner --alias Schedule --access busy --dry-run --json
+npx whenkit connect claude
+npx whenkit connect codex
 ```
 
-Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS](apps/cli/README.md#agent-assisted-setup-on-macos) or [manual setup for scripts and agents](apps/cli/README.md#manual-setup-for-scripts-and-agents). Grant **Details** only to trusted clients. Notes and links can contain passwords.
+Then open a new session in that agent and ask “When am I free tomorrow afternoon?”
+
+If you have no calendar yet, Whenkit connects Apple Calendar in the same step on Apple Silicon. Apple Silicon Macs show one question. Allow the requested access for all connected calendars or tick the ones to share. Linux and Intel Macs ask in the terminal. It then adds a `whenkit` server to that client's user settings. It replaces an existing `whenkit` entry only if that entry has no credential. Run `npx whenkit agent list` to see what each agent can read. Run `npx whenkit setup` again to change what an agent sees or disconnect it.
+
+Other local agents can use the CLI, HTTP or MCP.
+
+Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS](apps/cli/README.md#agent-assisted-setup-on-macos) or [manual setup for scripts and agents](apps/cli/README.md#manual-setup-for-scripts-and-agents). Grant **Everything** only to trusted clients. Notes and links can contain passwords.
 
 ## Troubleshooting
 
@@ -72,7 +110,7 @@ Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calen
 | `command not found: whenkit` | Run `npx whenkit setup` instead of `whenkit setup`. |
 | npm reports `EBADENGINE` | Run `node --version`. Upgrade to Node.js 22.23.4 or later. |
 | The CLI does not recognize `setup` | Check `npx whenkit --version`. The 0.0.1 preview only supports `doctor`, `auth` and `probe`. Run `npx whenkit@latest setup`. |
-| `Choose your personal calendars first.` | Run `npx whenkit setup`. Select at least one calendar, choose **Busy** or higher and type `y` to save. |
+| `Choose your personal calendars first.` | Run `npx whenkit setup`. Select at least one calendar, choose **Busy times** or higher and type `y` to save. |
 | Apple Calendar access is denied | Open **System Settings → Privacy & Security → Calendars**. Allow **Whenkit**, then run `npx whenkit setup` again. |
 | `Cannot verify subscription.` | Use the direct calendar feed link. Check that the host is publicly reachable over HTTPS on port 443 without redirects. Whenkit converts `webcal://` to HTTPS. See [connections](apps/cli/README.md#connections). |
 | `Set WHENKIT_TOKEN for this client.` | For personal access, run directly in a terminal without pipes or redirects. Leave `WHENKIT_TOKEN` and `WHENKIT_TOKEN_FILE` unset. For automation, use a [scoped credential](apps/cli/README.md#manual-setup-for-scripts-and-agents). |

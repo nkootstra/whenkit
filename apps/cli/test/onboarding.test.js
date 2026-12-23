@@ -69,14 +69,14 @@ test("consent binds one exact calendar and grant, no secrets enter MCP configura
   )
   assert.equal(load().profiles.length, 0)
   await assert.rejects(
-    requestAccess(args, async () => {
+    requestAccess(args, async ({ access }) => {
       save(load())
-      return 0
+      return [{ index: 0, access }]
     }),
     { code: "configuration_changed" },
   )
   assert.equal(load().profiles.length, 0)
-  const discovered = await requestAccess(["discover", "--request"], async () => 0)
+  const discovered = await requestAccess(["discover", "--request"], async () => [{ index: 0 }])
   const key = discovered.calendars[0].id
   assert.doesNotMatch(JSON.stringify(discovered), new RegExp(id))
   await assert.rejects(
@@ -86,9 +86,9 @@ test("consent binds one exact calendar and grant, no secrets enter MCP configura
   const result = await requestAccess([...args, "--calendar", key], async (prompt) => {
     assert.equal(prompt.name, "planner")
     assert.equal(prompt.alias, "Trips")
-    assert.equal(prompt.access, "travel")
+    assert.equal(prompt.access, "locations")
     assert.deepEqual(prompt.calendars, ["Private calendar"])
-    return 0
+    return [{ index: 0, access: prompt.access }]
   })
   const env = result.mcpServers.whenkit.env
   const file = env.WHENKIT_TOKEN_FILE
@@ -104,7 +104,7 @@ test("consent binds one exact calendar and grant, no secrets enter MCP configura
   const r = run(["discover"], env)
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(JSON.parse(r.stdout).calendars, [
-    { id: result.calendar.id, alias: "Trips", access: "agenda", locations: true },
+    { id: result.calendars[0].id, alias: "Trips", access: "agenda", locations: true },
   ])
   assert.equal(run(["connections"], env).status, 3)
   assert.equal(run(["status"], { ...env, WHENKIT_TOKEN: "bad" }).status, 3)
@@ -139,11 +139,19 @@ test("chat choices map to explicit access flags and Off skips enrollment", () =>
     [...access, null],
   )
   assert.match(accessQuestion.options[2].label, /locations and coordinates/)
-  assert.equal(accessQuestion.options[3].access, "details")
+  assert.equal(accessQuestion.options[3].access, "everything")
   assert.match(accessQuestion.options[3].label, /invitees.*emails.*meeting links.*notes/)
   assert.match(accessQuestion.options[4].label, /Off/)
   for (const mode of access) {
     const preview = run(["mcp", "install", "assistant", "--dry-run", "--access", mode])
+    assert.equal(JSON.parse(preview.stdout).access, mode)
+  }
+  for (const [former, mode] of [
+    ["agenda", "titles"],
+    ["travel", "locations"],
+    ["details", "everything"],
+  ]) {
+    const preview = run(["mcp", "install", "assistant", "--dry-run", "--access", former])
     assert.equal(JSON.parse(preview.stdout).access, mode)
   }
   assert.equal(run(["mcp", "install", "assistant", "--dry-run", "--access", "off"]).status, 2)
@@ -162,7 +170,9 @@ test("failed enrollment leaves no credential or profile when another writer hold
   const before = readFileSync(join(dir, "grants.json"))
   const files = readdirSync(dir)
   await assert.rejects(
-    requestAccess(["mcp", "install", "blocked", "--request"], async () => 0),
+    requestAccess(["mcp", "install", "blocked", "--request"], async ({ access }) => [
+      { index: 0, access },
+    ]),
     { code: "EEXIST" },
   )
   assert.deepEqual(readdirSync(dir), files)
@@ -198,12 +208,12 @@ test("requesting details requires approval and returns the precise grant", async
     { code: "cancelled" },
   )
   const result = await requestAccess(args, async (prompt) => {
-    assert.equal(prompt.access, "details")
-    return 0
+    assert.equal(prompt.access, "everything")
+    return [{ index: 0, access: prompt.access }]
   })
-  assert.equal(result.calendar.details, true)
+  assert.equal(result.calendars[0].details, true)
   const response = run(["calendars"], result.mcpServers.whenkit.env)
-  assert.deepEqual(JSON.parse(response.stdout).calendars, [result.calendar])
+  assert.deepEqual(JSON.parse(response.stdout).calendars, result.calendars)
 })
 
 test("empty credential variables never grant owner access", () => {

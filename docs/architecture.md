@@ -4,9 +4,9 @@
 
 Interactive personal reads and the local service share the same profile reader. A personal read requires a terminal on all three streams and neither WHENKIT_TOKEN nor WHENKIT_TOKEN_FILE. It opens the configured providers for one command and checks the grant revision again before returning data. Setup preserves older profile digests. New personal profiles do not expose a token.
 
-The HTTP handler authenticates token clients, including MCP and scripted CLI reads, and loads their grants. The core validates the entire selection before invoking the reader. Each selection tells the reader exactly which fields to return. Busy and Free request times only. Event reads require an Agenda grant for titles. Travel adds locations. Details also requires an explicit `details: true` on that calendar. An absent flag never grants access.
+The HTTP handler authenticates token clients, including MCP and scripted CLI reads, and loads their grants. The core validates the entire selection before invoking the reader. Each selection tells the reader exactly which fields to return. Busy and Free request times only. Event reads require a Titles grant, stored as `agenda`. Locations adds locations. Everything also requires an explicit `details: true` on that calendar. An absent flag never grants access.
 
-The native reader and subscription worker include participant fields, URLs and notes only for Details. The core projects a fixed set of fields and identifies HTTPS meeting links. The CLI, HTTP and MCP expose the same nested `details` object. The owner and each client have independent grants.
+The native reader and subscription worker include participant fields, URLs and notes only for Everything. The core projects a fixed set of fields and identifies HTTPS meeting links. The CLI, HTTP and MCP expose the same nested `details` object. The owner and each client have independent grants.
 
 The core checks coverage and projects an allowlist of public fields. The handler validates the response and checks the grant revision again before sending data. If a grant changes during a read, the client must retry. No event cache is used.
 
@@ -57,8 +57,12 @@ The operating system account is the trust boundary. A process with unrestricted 
 
 ## Agent enrollment
 
-Native approval runs in the signed companion. Discovery shares one calendar label and a reference digest after approval. An access request binds the selected calendar to a new profile, alias and access level. A request can select the calendar inside the approval window without giving the caller an inventory. Declined requests, an invalid selection and changes to the configuration revision prevent issuance.
+Native approval runs in the signed companion. Discovery shares one calendar label and a reference digest after approval. An access request binds each selected calendar to a new profile, alias and the access level the owner chose. The requested level is a suggestion. A request can select calendars inside the approval window without giving the caller an inventory. Declined requests, an invalid selection and changes to the configuration revision prevent issuance.
 
-A local MCP profile uses a random file name and a random credential. Only the digest and file ID enter the profile. Each tool call checks the file path against that profile, verifies ownership and permissions, checks the digest and reads through the shared profile reader. HTTP rejects these file credentials. Revocation removes the grant before deleting its file. Legacy bearer tokens still require the local service.
+A local MCP profile uses a random file name and a random credential. Only the digest and file ID enter the profile. Each tool call checks the file path against that profile, verifies ownership and permissions, checks the digest and reads through the shared profile reader. HTTP rejects these file credentials. Revocation removes the grant before deleting its file.
+
+With `--client`, the profile also records which client was configured. Whenkit checks the client before native approval and again before adding the entry, because `codex mcp add` overwrites without warning. It writes through each client's own command. It reads Claude Code's user settings directly because `claude mcp get` hides environment values and can start servers. A failed addition removes the grant. Revocation removes the grant first, then removes the client entry only if it still points to that profile's credential file.
+
+Legacy bearer tokens still require the local service.
 
 Neither terminal detection nor file modes isolate processes running as the same user. The profile name is a caller-supplied label. Only connect trusted local clients this way. For untrusted tools, isolate the processes and expose only a scoped interface.

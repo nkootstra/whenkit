@@ -17,6 +17,8 @@ export interface Calendar {
   readonly ref: string
   readonly account?: string
   readonly name: string
+  // Only for showing the calendar to its owner.
+  readonly color?: string
 }
 
 export interface Selection {

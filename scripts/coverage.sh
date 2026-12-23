@@ -7,7 +7,7 @@ work=$(mktemp -d "$root/coverage/run.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # Use unbundled modules so each source file has one identity across CLI and package tests.
-cp tsconfig.base.json "$work"
+cp tsconfig.base.json server.json "$work"
 mkdir -p "$work/node_modules/@whenkit"
 for pkg in packages/core packages/ical packages/eventkit apps/cli; do
   mkdir -p "$work/$pkg"

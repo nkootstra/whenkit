@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process"
 import { accessSync, constants, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, join, sep } from "node:path"
+import { delimiter, join } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { ClientError } from "./errors.js"
+import { fromNpx } from "./invocation.js"
 import { version } from "./help.js"
 import { clientIds, type ClientId } from "./access.js"
 
@@ -116,10 +117,6 @@ export const clientTitle = (id: ClientId) => clients[id].title
 export const removeCommand = (id: ClientId) =>
   [clients[id].command, ...clients[id].remove].join(" ")
 
-const fromNpx = (directory: string) => directory.split(sep).includes("_npx")
-// How this person started Whenkit, for commands we suggest.
-export const cli = fromNpx(import.meta.dirname) ? "npx whenkit" : "whenkit"
-
 // An npx cache can be pruned at any time. Point clients at the pinned package instead.
 export function serverCommand(directory: string) {
   return fromNpx(directory)
@@ -165,6 +162,7 @@ async function uses(id: ClientId, file: string) {
   return found !== "missing" && found.file === file
 }
 
+// Returns whether it replaced an entry that had no credential.
 export async function addToClient(id: ClientId, entry: ServerEntry) {
   const found = await checkClient(id)
   const { title, command, add, remove } = clients[id]
@@ -174,7 +172,7 @@ export async function addToClient(id: ClientId, entry: ServerEntry) {
   } catch {
     /* The settings decide whether the entry was added. */
   }
-  if (await uses(id, entry.env.WHENKIT_TOKEN_FILE).catch(() => false)) return
+  if (await uses(id, entry.env.WHENKIT_TOKEN_FILE).catch(() => false)) return found !== "missing"
   throw new ClientError(
     title + " did not accept the server. No access was granted.",
     4,

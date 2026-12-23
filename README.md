@@ -3,8 +3,10 @@
 Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit is read-only.
 
 ```sh
-npx whenkit setup
+npx whenkit@latest setup
 ```
+
+The first time, npm asks to install Whenkit. Press Enter to continue. If your terminal says `command not found: npx`, install Node.js from [nodejs.org](https://nodejs.org) and open a new terminal.
 
 <img src="docs/images/approval.png" width="260" alt="The Whenkit approval window. It asks: Let Claude Code see when you’re busy, so it can find free time? The buttons are Allow All 12 Calendars, Choose Calendars and Don’t Allow.">
 
@@ -13,7 +15,7 @@ Pick your agent and answer one question. Then open a new session in that agent a
 To see how it works first, run the demo. It uses sample calendars and needs no permissions.
 
 ```sh
-npx whenkit demo
+npx whenkit@latest demo
 ```
 
 ```text
@@ -44,6 +46,7 @@ You can also use Whenkit without an agent. Run `npx whenkit setup` and choose **
 Choose a source. Run setup again to add another source. You can use both together.
 
 - **Connect Apple Calendar** requires macOS 14 or later on Apple Silicon. The npm package includes the signed and notarized app. macOS requires full access to read events. Allow it only if the prompt names **Whenkit**.
+- **Google Calendar and Outlook** appear once you add the account in **System Settings → Internet Accounts** and turn on Calendars. Whenkit reads what Apple Calendar shows. Without that account, it cannot see those events and may report busy time as free. You can also add the calendar's iCal link instead.
 - **Add an iCal subscription** works on macOS and Linux. Name the calendar and paste its HTTPS or `webcal://` subscription link at the hidden prompt. Treat the link like a password. Whenkit stores it in plain text under `~/.whenkit` in a file only your account can read.
 
 Use ↑ and ↓ to move. Press Space to select calendars, then Enter to continue. Choose an access level for each calendar. New calendars start at **Off**.
@@ -107,14 +110,26 @@ Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calen
 
 | Symptom | What to do |
 | --- | --- |
+| `command not found: npx` | Install Node.js from [nodejs.org](https://nodejs.org) and open a new terminal. |
 | `command not found: whenkit` | Run `npx whenkit setup` instead of `whenkit setup`. |
 | npm reports `EBADENGINE` | Run `node --version`. Upgrade to Node.js 22.23.4 or later. |
-| The CLI does not recognize `setup` | Check `npx whenkit --version`. The 0.0.1 preview only supports `doctor`, `auth` and `probe`. Run `npx whenkit@latest setup`. |
-| `Choose your personal calendars first.` | Run `npx whenkit setup`. Select at least one calendar, choose **Busy times** or higher and type `y` to save. |
+| Setup does not offer Claude Code or Codex | An older global install may be running, even through `npx whenkit`. Run `npx whenkit@latest setup`, or update with `npm install -g whenkit@latest`. |
+| `Whenkit unavailable. Availability unknown.` from `whenkit` | An older global install cannot read settings saved by a newer version. Run `npm install -g whenkit@latest`. |
+| An agent says you are free when you are busy | That calendar is not shared or not connected. Run `npx whenkit agent list`. For Google or Outlook, add the account in **System Settings → Internet Accounts**, then run setup and change access. |
+| `Choose which calendars to show in the terminal first.` | Agents and the terminal have separate lists. Run `npx whenkit setup` and open **Calendars and more…**. Select at least one calendar, choose **Busy times** or higher and type `y` to save. |
 | Apple Calendar access is denied | Open **System Settings → Privacy & Security → Calendars**. Allow **Whenkit**, then run `npx whenkit setup` again. |
 | `Cannot verify subscription.` | Use the direct calendar feed link. Check that the host is publicly reachable over HTTPS on port 443 without redirects. Whenkit converts `webcal://` to HTTPS. See [connections](apps/cli/README.md#connections). |
 | `Set WHENKIT_TOKEN for this client.` | For personal access, run directly in a terminal without pipes or redirects. Leave `WHENKIT_TOKEN` and `WHENKIT_TOKEN_FILE` unset. For automation, use a [scoped credential](apps/cli/README.md#manual-setup-for-scripts-and-agents). |
 | `Calendar read failed. Availability unknown.` | Run `npx whenkit doctor`. Restore access to the failed source and repeat the query before you assume the time is free. |
+
+## Remove Whenkit
+
+1. Run `npx whenkit setup` and disconnect each agent.
+2. Open **System Settings → Privacy & Security → Calendars** and turn off **Whenkit**.
+3. Delete the `~/.whenkit` folder. It holds your settings and subscription links.
+4. If you installed Whenkit globally, run `npm uninstall -g whenkit`.
+
+Your calendars and events stay as they are.
 
 ## Develop
 

@@ -14,7 +14,7 @@ export const clientIds = ["claude-code", "codex"] as const
 export type ClientId = (typeof clientIds)[number]
 const descriptions = {
   busy: "No titles or other details",
-  titles: "Event times and titles",
+  titles: "Event times and titles, with the calendar's name",
   locations: "Event times, titles, locations and coordinates",
   everything:
     "Locations plus organizer, invitees, emails, RSVP status, meeting links, event URLs and notes",
@@ -26,7 +26,9 @@ export function grantAccess(mode: AccessMode): Pick<Grant, "access" | "locations
     ...(mode === "everything" ? { details: true } : {}),
   }
 }
-export function accessMode(g: Pick<Grant, "locations" | "access" | "details">): AccessMode {
+export function accessMode(
+  g: Pick<Grant, "locations" | "details"> & { access: Grant["access"] | AccessMode },
+): AccessMode {
   return g.details
     ? "everything"
     : g.locations
@@ -35,8 +37,9 @@ export function accessMode(g: Pick<Grant, "locations" | "access" | "details">): 
         ? "busy"
         : "titles"
 }
-export function publicGrant({ id, alias, access, locations, details }: Grant) {
-  return { id, alias, access, locations, ...(details ? { details: true } : {}) }
+export function publicGrant(grant: Grant) {
+  const { id, alias, locations, details } = grant
+  return { id, alias, access: accessMode(grant), locations, ...(details ? { details: true } : {}) }
 }
 
 export function accessChoice(value: AccessMode | null) {

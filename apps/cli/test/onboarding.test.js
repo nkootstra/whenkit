@@ -104,7 +104,7 @@ test("consent binds one exact calendar and grant, no secrets enter MCP configura
   const r = run(["discover"], env)
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(JSON.parse(r.stdout).calendars, [
-    { id: result.calendars[0].id, alias: "Trips", access: "agenda", locations: true },
+    { id: result.calendars[0].id, alias: "Trips", access: "locations", locations: true },
   ])
   assert.equal(run(["connections"], env).status, 3)
   assert.equal(run(["status"], { ...env, WHENKIT_TOKEN: "bad" }).status, 3)

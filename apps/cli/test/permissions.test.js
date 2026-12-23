@@ -119,7 +119,7 @@ test("setup identifies each permission step and saves distinct access levels", (
       locations,
     ]),
     [
-      ["Family", "agenda", true],
+      ["Family", "locations", true],
       ["Work", "busy", false],
     ],
   )
@@ -361,7 +361,7 @@ test("setup asks again for a duplicate alias without changing the first grant", 
     JSON.parse(saved.stdout).grants.map(({ alias, access }) => [alias, access]),
     [
       ["Office", "busy"],
-      ["Meetings", "agenda"],
+      ["Meetings", "titles"],
     ],
   )
 })

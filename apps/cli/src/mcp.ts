@@ -7,7 +7,13 @@ import { toolFields, responses, type FetchCalendar } from "./protocol.js"
 import { ClientError } from "./errors.js"
 
 export async function mcp(fetch: FetchCalendar) {
-  const server = new McpServer({ name: "whenkit", version })
+  const server = new McpServer(
+    { name: "whenkit", version },
+    {
+      instructions:
+        "Whenkit reads the user's own calendars. Use it for any question about their schedule, meetings, events or free time, even if they do not name it.",
+    },
+  )
   for (const { name, route, description } of calendarTools) {
     server.registerTool(
       name,

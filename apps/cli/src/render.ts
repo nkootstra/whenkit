@@ -7,8 +7,10 @@ export function text(value: string) {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, " ")
 }
 
-export function displayCalendar(c: Calendar) {
-  return text(c.account && c.account !== c.name ? c.account + " — " + c.name : c.name)
+export function displayCalendar({ account, name }: Calendar) {
+  // Apple calendars already carry their own account, such as iCloud or Google.
+  const group = account?.replace(/^Apple Calendar \/ /, "")
+  return text(group && group !== name ? group + " — " + name : name)
 }
 
 type Schedule = z.infer<typeof responses.events | typeof responses.busy | typeof responses.free>

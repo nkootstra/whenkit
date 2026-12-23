@@ -14,7 +14,8 @@ if ! grep -Fq "\"$VERSION\"" <<< "$versions"; then
   npm publish "./$archive" --ignore-scripts --access public --provenance
 fi
 
-for _ in {1..18}; do
+# npm can take several minutes to show a new version.
+for _ in {1..60}; do
   if actual=$(npm view "whenkit@$VERSION" dist.integrity --prefer-online 2>/dev/null); then
     test "$actual" = "$expected" || { echo "Registry archive differs from the tested build."; exit 1; }
     exit 0

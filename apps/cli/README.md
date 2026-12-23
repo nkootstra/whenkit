@@ -3,10 +3,12 @@
 Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit reads Apple Calendar and iCalendar subscriptions. It cannot change events or publish calendars.
 
 ```sh
-npx whenkit setup
+npx whenkit@latest setup
 ```
 
-Pick your agent and answer one question. Then open a new session in that agent and ask “When am I free tomorrow afternoon?” To see how it works first, run `npx whenkit demo`. It uses sample calendars and needs no permissions.
+The first time, npm asks to install Whenkit. Press Enter to continue. If your terminal says `command not found: npx`, install Node.js from [nodejs.org](https://nodejs.org) and open a new terminal.
+
+Pick your agent and answer one question. Then open a new session in that agent and ask “When am I free tomorrow afternoon?” To see how it works first, run `npx whenkit@latest demo`. It uses sample calendars and needs no permissions.
 
 ## Start in a terminal
 
@@ -75,6 +77,8 @@ whenkit doctor
 
 Apple Calendar requires macOS 14 or later on Apple Silicon. The release build includes a Developer ID signature and a stapled Apple notarization ticket. Keep macOS security controls enabled. Approve access only if the macOS prompt names Whenkit. EventKit requires full access for reads. The existing `whenkit auth` command also connects Apple Calendar.
 
+Whenkit reads what Apple Calendar shows. To include Google Calendar or Outlook, add the account in **System Settings → Internet Accounts** and turn on Calendars, or add its iCal link as a subscription. Until then, Whenkit cannot see those events and may report busy time as free.
+
 For subscriptions, paste the link at the hidden prompt. Use a public HTTPS endpoint on port 443. Whenkit upgrades webcal links to HTTPS and rejects redirects. Treat private links like passwords. Whenkit stores each link in a plain text file under `~/.whenkit` with owner-only permissions.
 
 Each time query fetches the selected feeds again. The server sees these requests. A read covers only events the publisher includes. Check the date range before relying on a feed. The `readAt` field shows when Whenkit finished reading. The publisher can still have old data.
@@ -100,7 +104,7 @@ On Apple Silicon, Whenkit asks one question, such as “Let Claude Code see when
 
 Commands take `busy`, `titles`, `locations` or `everything`. The older names `agenda`, `travel` and `details` still work.
 
-The agent sees the first calendar under the `--alias` name and the others as `NAME 2`, `NAME 3` and so on. It never sees the real calendar names. Use `whenkit agent edit claude` to rename them.
+An agent sees a calendar's real name only if you share Titles or more from it. Calendars shared as Busy times appear as `Calendar`, `Calendar 2` and so on. If you lower a calendar to Busy times, its name is hidden again. Agents connected with 0.2.0 get the names the next time you change their access. With `--alias NAME`, the agent sees `NAME`, `NAME 2` and so on for every calendar.
 
 On Linux and Intel Macs, run the same command in a terminal without `--json`. Whenkit asks the same questions there.
 
@@ -132,9 +136,13 @@ The owner chooses access for each calendar in Whenkit and can grant more or less
 
 Add `--apple` to connect Apple Calendar on first use. macOS permission is separate from the profile grant. For an existing subscription, select the feed from the same menu. Use `whenkit discover --request --json` only if you want to disclose one calendar name and account before granting access. Supply the returned ID with `--calendar ID` to target that calendar. Discovery alone does not grant event access.
 
+The approval window closes after ten minutes without an answer and shares nothing.
+
 On approval, the command creates a local profile and returns an MCP server entry under `mcpServers.whenkit`. Add that entry to the intended client. Whenkit changes another application's settings only when you pass `--client`. The entry points to a plain text credential file in the owner's private directory. Protect the file and its path. Keep the installation in place. If you ran Whenkit through `npx`, the entry starts the same version through `npx` instead. File credentials work without a running service.
 
 With the returned environment, use `whenkit status --json` to check authorization and `whenkit discover --json` to list granted aliases. Scoped checks verify access to the profile. The owner can run `whenkit doctor --json` to check upstream connections. Use `whenkit agent revoke planner` in the owner terminal to remove the profile and file.
+
+To remove Whenkit completely, disconnect each agent in `whenkit setup`, turn off Whenkit in **System Settings → Privacy & Security → Calendars**, and delete the `~/.whenkit` folder.
 
 The package includes an agent skill at `dist/skills/whenkit/SKILL.md`.
 

@@ -1,5 +1,19 @@
 # whenkit
 
+## 0.2.1
+
+- Show agents the real calendar name where you share Titles or more, so they can tell calendars apart. Calendars shared as Busy times keep a neutral name. Agents connected with 0.2.0 get the names the next time you change their access.
+- Warn in the approval window if your Mac has no Google or Outlook calendar, because events in a calendar that is not connected look like free time. Setup, the README and agents explain how to add one.
+- Give people ten minutes to answer the approval window instead of two. An unanswered window closes and shares nothing.
+- Use `npx whenkit@latest` in setup instructions, because `npx whenkit` runs an older global install if there is one. Suggested commands now work for people who use `npx`.
+- Tell people who set up Whenkit through `npx` if an older global install can no longer read their settings.
+- Tell agents to use Whenkit for any question about your schedule, even if you do not name it.
+- Say how to turn on calendar access in System Settings after a refusal.
+- Report that agents are connected in `whenkit status` when only the terminal has no calendars.
+- Suggest a name for each calendar when you approve an agent in the terminal.
+- Return `titles`, `locations` and `everything` as `access` in JSON and MCP results. They previously returned `agenda`.
+- Explain how to install Node.js and how to remove Whenkit completely.
+
 ## 0.2.0
 
 - Connect Claude Code or Codex from `whenkit setup`, or with `whenkit connect claude` and `whenkit connect codex`. Scripts can use `whenkit mcp install NAME --client claude-code`. The approval window names the client. Whenkit replaces an existing `whenkit` entry only if that entry has no credential.

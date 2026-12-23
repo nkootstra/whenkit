@@ -67,6 +67,13 @@ struct Whenkit {
                   let request = try? JSONDecoder().decode(Consent.self, from: data)
             else { return Reply(status: "cancelled") }
             NSApplication.shared.activate(ignoringOtherApps: true)
+            // Close an unanswered window, so it cannot outlive the command that asked.
+            let timer = Timer(timeInterval: Consent.patience, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApplication.shared.abortModal() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            defer { timer.invalidate() }
             return request.present()
         }
         let mode = CommandLine.arguments.last
@@ -94,7 +101,7 @@ struct Whenkit {
     @MainActor static func confirmAccess(_ run: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Allow Whenkit to read calendars?"
-        alert.informativeText = "macOS requires full access. Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events."
+        alert.informativeText = "macOS only offers full access. Next, you choose which calendars to share and how much of them. Whenkit does not change events."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         return run(alert) == .alertFirstButtonReturn

@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill"
 import { CalendarReader, read, type Grant, type Query } from "@whenkit/core"
 import { Effect } from "effect"
 import { grantAccess, type AccessMode } from "./access.js"
-import { cli } from "./clients.js"
+import { cli } from "./invocation.js"
 
 const samples = {
   Work: [

@@ -10,6 +10,8 @@ import { ClientError, invalidOptions, notConnected } from "./errors.js"
 import { directRead } from "./direct.js"
 import { changeAccess, describeAccess, requestAccess, terminalConsent } from "./onboarding.js"
 import { version } from "./help.js"
+import { cli } from "./invocation.js"
+import { clientTitle } from "./clients.js"
 import { isReadCommand } from "./read-commands.js"
 
 async function serve() {
@@ -59,17 +61,22 @@ export async function execute(args: string[], plain: string[], json: boolean) {
       const next = config.paused ? "whenkit resume" : personal ? "whenkit today" : "whenkit setup"
       if (json)
         console.log(JSON.stringify({ version, connected, personal, paused: config.paused, next }))
-      else
+      else {
+        const agents = config.profiles.flatMap((p) => (p.client ? [clientTitle(p.client)] : []))
+        const command = next.replace("whenkit", cli)
         console.log(
-          (config.paused
-            ? "Paused."
+          config.paused
+            ? "Paused. Run " + command + "."
             : personal
-              ? "Personal profile configured."
-              : "Setup needed.") +
-            " Run " +
-            next +
-            ".",
+              ? "Personal profile configured. Run " + command + "."
+              : agents.length
+                ? agents.join(" and ") +
+                  " can read your calendars. To read them in the terminal too, run " +
+                  command +
+                  " and open Calendars and more…."
+                : "Setup needed. Run " + command + ".",
         )
+      }
     }
     return 0
   }

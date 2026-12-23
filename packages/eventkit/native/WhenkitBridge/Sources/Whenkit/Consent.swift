@@ -19,13 +19,14 @@ struct Consent: Decodable {
             switch self {
             case .discover: ""
             case .busy: "13:30–14:15 Busy"
-            case .titles: "13:30–14:15 Dentist"
-            case .locations: "13:30–14:15 Dentist, 12 Main Street"
-            case .everything: "Dentist, 12 Main Street, guests, links, private notes"
+            case .titles: "Home · 13:30–14:15 Dentist"
+            case .locations: "Home · 13:30–14:15 Dentist, 12 Main Street"
+            case .everything: "Home · Dentist, 12 Main Street, guests, private notes"
             }
         }
     }
 
+    static let patience: TimeInterval = 600
     static let discovery = "Calendar name and account only. No events or ongoing access."
 
     let name: String
@@ -36,6 +37,8 @@ struct Consent: Decodable {
     struct Row: Decodable { let group: String, name: String, color: String? }
     var rows: [Row]? = nil
     var client: String? = nil
+    // A warning about calendars that are probably not connected.
+    var note: String? = nil
     // Present when changing an existing agent. One entry per calendar, null for Off.
     var current: [Access?]? = nil
 
@@ -103,9 +106,9 @@ struct Consent: Decodable {
         case .busy:
             return ("Let \(requester) see when you’re busy, so it can find free time?", "Shares busy times \(source). No titles or details.")
         case .titles:
-            return ("Let \(requester) see your event titles, so it can answer questions about your day?", "Shares titles and times \(source). No locations, guests or notes.")
+            return ("Let \(requester) see your event titles, so it can answer questions about your day?", "Shares calendar names, titles and times \(source). No locations, guests or notes.")
         case .locations:
-            return ("Let \(requester) see your events and locations, so it can plan around them?", "Shares titles, times and locations \(source). No guests or notes.")
+            return ("Let \(requester) see your events and locations, so it can plan around them?", "Shares calendar names, titles, times and locations \(source). No guests or notes.")
         case .everything, .discover:
             return nil
         }
@@ -116,7 +119,7 @@ struct Consent: Decodable {
         guard current == nil, let question, let level = Self.levels.firstIndex(of: access) else { return presentList(run) }
         let alert = NSAlert()
         alert.messageText = question.title
-        alert.informativeText = "\(question.scope)\n\n\(footnote)"
+        alert.informativeText = [question.scope, note, footnote].compactMap { $0 }.joined(separator: "\n\n")
         // Return must not grant access by accident.
         alert.addButton(withTitle: Self.allow(calendars.count, all: true)).keyEquivalent = ""
         alert.addButton(withTitle: "Choose Calendars…")

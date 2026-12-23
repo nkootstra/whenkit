@@ -25,13 +25,14 @@ export async function launch(app: string, mode: Mode, request?: string) {
       await writeFile(path, request, { mode: 0o600, flag: "wx" })
       inputs.push(path)
     }
+    // The approval window closes itself after ten minutes. This limit is a backstop.
     // Launch Services keeps Calendar permission with the app instead of the terminal.
     try {
       await execute(
         "/usr/bin/open",
         ["-n", "-W", app, "--stdout", file, "--args", mode, ...inputs],
         {
-          timeout: mode === "status" ? 5000 : mode === "consent" ? 120000 : 0,
+          timeout: mode === "status" ? 5000 : mode === "consent" ? 660_000 : 0,
         },
       )
     } catch (error) {

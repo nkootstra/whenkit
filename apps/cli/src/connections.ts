@@ -22,6 +22,7 @@ import { text } from "./render.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm, question } from "./prompt.js"
 import { clientFor, clientTitle, installedClients } from "./clients.js"
+import { cli } from "./invocation.js"
 import { changeAccess, connectClient } from "./onboarding.js"
 import { revokeProfile } from "./profiles.js"
 import { accessChoice, accessMode, clientIds, type ClientId } from "./access.js"
@@ -55,6 +56,8 @@ async function secretPrompt() {
   const input = createInterface({ input: process.stdin, output, terminal: true })
   try {
     const answer = question(input, "")
+    console.error("For Google Calendar, open its settings on the web and choose your calendar.")
+    console.error("Copy the “Secret address in iCal format”. Treat it like a password.")
     console.error("Paste the HTTPS or webcal subscription link (hidden), then press Enter.")
     const url = (await answer).trim()
     if (!url) throw new ClientError("Cancelled.", 2, "cancelled", "whenkit setup")
@@ -69,7 +72,8 @@ export async function connectionCommand(args: string[], interactive: boolean, js
   const config = newOrExisting()
   if (cmd === "connections" && args.length === 1) {
     if (json) console.log(JSON.stringify({ connections: config.connections }))
-    else if (!config.connections.length) console.log("No calendars connected. Run whenkit setup.")
+    else if (!config.connections.length)
+      console.log("No calendars connected. Run " + cli + " setup.")
     else for (const c of config.connections) console.log(text(c.name), c.provider, c.id)
     return 0
   }
@@ -121,6 +125,10 @@ export async function connectionCommand(args: string[], interactive: boolean, js
     if (found.provider === "ical") rmSync(secretFile(found.id), { force: true })
   } else throw new ClientError("Check whenkit --help for connection commands.", 2)
   console.error(cmd === "disconnect" ? "Disconnected." : "Connected.")
+  if (cmd === "disconnect" && kind === apple.id)
+    console.error(
+      "To withdraw calendar access too, open System Settings → Privacy & Security → Calendars and turn off Whenkit.",
+    )
   if (config.profiles.length)
     console.error(
       "Restart any running Whenkit service. Use whenkit agent edit NAME to change access.",

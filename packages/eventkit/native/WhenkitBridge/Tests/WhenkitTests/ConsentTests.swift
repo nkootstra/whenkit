@@ -247,3 +247,19 @@ private func consent(_ access: Consent.Access, _ calendars: [String] = ["Work", 
     #expect(hexColor(NSColor(srgbRed: 27 / 255, green: 173 / 255, blue: 248 / 255, alpha: 1)) == "#1badf8")
     #expect(hexColor(nil) == nil)
 }
+
+@MainActor @Test func theQuestionWarnsAboutCalendarsThatAreNotConnected() {
+    _ = NSApplication.shared
+    for note in [nil, "No Google or Outlook calendar found."] {
+        var request = consent(.busy)
+        request.note = note
+        let reply = request.present { alert in
+            #expect(alert.informativeText.contains("No Google") == (note != nil))
+            #expect(!alert.informativeText.contains("\n\n\n"))
+            return .abort
+        }
+        // An unanswered window is aborted, which shares nothing.
+        #expect(reply.status == "cancelled")
+        #expect(reply.grants == nil)
+    }
+}

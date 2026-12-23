@@ -49,7 +49,7 @@ test("HTTP rejects unexpected clients, methods and filters before a read", async
   const response = await get("calendars")
   assert.equal(response.headers.get("cache-control"), "no-store")
   assert.deepEqual(await response.json(), {
-    calendars: [{ id: "cal_a", alias: "Work", access: "agenda", locations: true }],
+    calendars: [{ id: "cal_a", alias: "Work", access: "locations", locations: true }],
   })
 })
 

@@ -57,7 +57,7 @@ const commands: Record<string, [string, string, string]> = {
     "Choose grants interactively or request native approval.",
     "agent add planning --access busy --dry-run --json",
   ],
-  "agent edit": ["NAME", "Replace the selected profile's grants.", "agent edit personal"],
+  "agent edit": ["NAME", "Change what a profile can read. Needs its owner.", "agent edit personal"],
   "agent revoke": ["NAME", "Remove a profile and invalidate its token.", "agent revoke planning"],
   serve: ["", "Run the local service for scripts and agents.", "serve"],
   mcp: [

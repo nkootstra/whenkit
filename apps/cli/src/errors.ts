@@ -1,3 +1,5 @@
+import { cli } from "./invocation.js"
+
 export class ClientError extends Error {
   constructor(
     message: string,
@@ -23,7 +25,8 @@ export function report(error: unknown, json: boolean) {
     error instanceof ClientError
       ? error
       : new ClientError("Whenkit unavailable. Availability unknown.", 4)
-  const { message, code, suggestion } = failure
+  const { message, code } = failure
+  const suggestion = failure.suggestion.replace(/^whenkit /, cli + " ")
   console.error(
     json
       ? JSON.stringify({ error: { code, message, suggestion } })
@@ -35,9 +38,9 @@ export function report(error: unknown, json: boolean) {
 // Reaches the agent as a tool error, so it tells the person what to do.
 export async function notConnected(): Promise<never> {
   throw new ClientError(
-    "Whenkit is not connected to this app yet. Ask the user to run `npx whenkit setup` in a terminal, connect this app, then start a new session.",
+    "Whenkit is not connected to this app yet. Ask the user to run `npx whenkit@latest setup` in a terminal, connect this app, then start a new session.",
     3,
     "not_connected",
-    "npx whenkit setup",
+    "npx whenkit@latest setup",
   )
 }

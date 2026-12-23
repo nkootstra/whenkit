@@ -4,14 +4,7 @@ import { belongsTo, type Calendar, type Grant } from "@whenkit/core"
 import { launch } from "@whenkit/eventkit"
 import { z } from "zod"
 import { apple, digest, newOrExisting, removeProfile, save, saveAgent } from "./grants.js"
-import {
-  addToClient,
-  checkClient,
-  cli,
-  clientCommand,
-  clientTitle,
-  serverCommand,
-} from "./clients.js"
+import { addToClient, checkClient, clientCommand, clientTitle, serverCommand } from "./clients.js"
 import {
   accessChoice,
   accessLabel,
@@ -29,6 +22,8 @@ import { displayCalendar, text } from "./render.js"
 import { app, inventory } from "./providers.js"
 import { chooseGrants } from "./profiles.js"
 import { ClientError } from "./errors.js"
+import { assignAliases } from "./aliases.js"
+import { cli, olderInstall } from "./invocation.js"
 
 const name = z
   .string()
@@ -43,7 +38,7 @@ const options = z
       .min(1)
       .max(64)
       .refine((s) => text(s) === s && !s.includes("://"))
-      .default("Calendar"),
+      .optional(),
     calendar: z
       .string()
       .regex(/^src_[a-f0-9]{64}$/)
@@ -61,6 +56,7 @@ interface Consent {
   calendars: string[]
   client?: ClientId
   current?: (AccessMode | null)[]
+  note?: string
 }
 const reply = z.strictObject({
   v: z.literal(1),
@@ -76,6 +72,16 @@ interface Choice {
   alias?: string
 }
 type Approve = (request: Consent, items: readonly Calendar[]) => Promise<Choice[] | null>
+
+// Many people only use Google or Outlook in a browser. Whenkit cannot see those calendars, and a
+// calendar it cannot see looks like free time. Account names vary, so ask unless one is there.
+export function missingAccounts(items: readonly Calendar[]) {
+  const apple = items.filter((c) => c.account?.startsWith("Apple Calendar / "))
+  return (
+    apple.length > 0 &&
+    !apple.some((c) => /google|gmail|outlook|exchange|office|microsoft|@/i.test(c.account!))
+  )
+}
 
 // The window lists calendars by account, so their names need no prefix there.
 export function listRows(items: readonly Calendar[]) {
@@ -192,10 +198,10 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
   const config = newOrExisting()
   if (!input.discover && config.profiles.some((p) => p.label === input.label))
     throw new ClientError(
-      "That profile already exists. Choose another name.",
+      "That profile already exists. Choose another name, or change its access.",
       2,
       "profile_exists",
-      "whenkit agent list",
+      "whenkit agent edit " + input.label,
     )
   const addApple = input.apple && !config.connections.some((c) => c.provider === "apple")
   const { client } = input
@@ -204,7 +210,7 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
       outcome: "preview",
       name: input.label,
       access: input.access,
-      alias: input.alias,
+      alias: input.alias ?? "Calendar",
       calendar: input.calendar ?? "owner_selection",
       requiresApproval: true,
       connectApple: !!addApple,
@@ -222,12 +228,16 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
         "whenkit setup",
       )
     const auth = JSON.parse(await launch(app, "auth"))
+    // After a refusal macOS never asks again, so only System Settings can fix it.
     if (auth.v !== 1 || auth.status !== "fullAccess")
       throw new ClientError(
-        "Apple Calendar access was not approved.",
+        "Whenkit cannot read your calendars yet." +
+          (auth.status === "cancelled"
+            ? ""
+            : "\nOpen System Settings → Privacy & Security → Calendars and give Whenkit full access."),
         3,
         "permission_required",
-        "whenkit connect apple",
+        client ? "whenkit connect " + clientCommand(client) : "whenkit connect apple",
       )
     config.connections.push(apple)
   }
@@ -251,10 +261,15 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
   const choices = await approve(
     {
       name: input.label,
-      alias: input.alias,
+      alias: input.alias ?? "Calendar",
       access: input.discover ? "discover" : input.access,
       calendars: distinctLabels(items),
       ...(client ? { client } : {}),
+      ...(!input.discover && missingAccounts(items)
+        ? {
+            note: "No Google or Outlook calendar found. If you use one, add it in System Settings → Internet Accounts first. Otherwise its events look like free time.",
+          }
+        : {}),
     },
     items,
   )
@@ -278,11 +293,15 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
         return { id, name, account }
       }),
     }
-  // The first calendar keeps the requested alias. Aliases never reveal the real names.
+  const aliases = assignAliases(
+    choices.map(({ index, access: mode = input.access }) => ({ calendar: items[index], mode })),
+  )
+  // A requested alias replaces every automatic name.
+  const requested = (i: number) => input.alias && (i ? input.alias + " " + (i + 1) : input.alias)
   const grants = choices.map(({ index, access = input.access, alias }, i): Grant => ({
     id: "cal_" + randomUUID(),
     ref: items[index].ref,
-    alias: alias ?? (i ? input.alias + " " + (i + 1) : input.alias),
+    alias: alias ?? requested(i) ?? aliases[i],
     ...grantAccess(access),
   }))
   if (addApple && !grants.some((g) => belongsTo(apple, g.ref)))
@@ -292,9 +311,10 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
     ...serverCommand(import.meta.dirname),
     env: { WHENKIT_TOKEN_FILE: file },
   }
+  let replaced = false
   if (client) {
     try {
-      await addToClient(client, server)
+      replaced = await addToClient(client, server)
     } catch (error) {
       removeProfile(newOrExisting(), input.label)
       throw error
@@ -305,6 +325,7 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
     name: input.label,
     calendars: grants.map(publicGrant),
     ...(client ? { client } : {}),
+    ...(replaced ? { replaced } : {}),
     mcpServers: { whenkit: server },
   }
 }
@@ -318,7 +339,9 @@ export function describeAccess(result: Awaited<ReturnType<typeof requestAccess>>
       "Profile  " + result.name,
       "Access   " + accessLabel(result.access),
       "Change   Add whenkit to your " + title + " settings",
-      "Run again with --request to ask for approval.",
+      result.needsConnection
+        ? "No calendar is connected. Add --apple, or run " + cli + " setup first."
+        : "Run again with --request to ask for approval.",
     ].join("\n")
   if (!("mcpServers" in result)) return JSON.stringify(result)
   return [
@@ -330,7 +353,9 @@ export function describeAccess(result: Awaited<ReturnType<typeof requestAccess>>
     }),
     "Start a new " +
       title +
-      " session to use it. To undo, run whenkit agent revoke " +
+      " session to use it. To undo, run " +
+      cli +
+      " agent revoke " +
       result.name +
       ".",
   ].join("\n")
@@ -351,7 +376,9 @@ export async function connectClient(id: ClientId, approve?: Approve) {
   if (nativeApproval) console.error("Answer in the Whenkit window to connect " + title + ".")
   const ask = approve ?? (nativeApproval ? nativeConsent : terminalConsent)
   let shared: Shared[] = []
-  await requestAccess(args, async (prompt, items) => {
+  let missing = false
+  const result = await requestAccess(args, async (prompt, items) => {
+    missing = prompt.note !== undefined
     const choices = await ask(prompt, items)
     if (!choices?.length)
       throw new ClientError("Nothing was shared.", 3, "cancelled", "whenkit connect " + base)
@@ -359,8 +386,23 @@ export async function connectClient(id: ClientId, approve?: Approve) {
     console.error("Adding Whenkit to " + title + "…")
     return choices
   })
+  if ("replaced" in result && result.replaced)
+    console.error("Replaced the whenkit entry that was already in " + title + ".")
   console.error("Connected. " + title + " can see:")
   showShared(shared)
+  if (missing)
+    console.error(
+      "\nUse Google or Outlook? Add it in System Settings → Internet Accounts,\nthen run " +
+        cli +
+        " setup and change access.",
+    )
+  const old = await olderInstall()
+  if (old)
+    console.error(
+      "\nYour installed whenkit is version " +
+        old +
+        " and cannot read these settings. Update it:\n  npm install -g whenkit@latest",
+    )
   console.error("\nTry it. Open a new " + title + " session and ask:")
   console.error("  When am I free tomorrow afternoon?")
   console.error("\nRun " + cli + " setup to change or stop this.")
@@ -404,25 +446,19 @@ export async function changeAccess(label: string, approve?: Approve) {
       },
       items,
     )
-    const aliases = new Set(previous.map((g) => g?.alias))
-    const nextAlias = () => {
-      let alias = "Calendar"
-      for (let n = 2; aliases.has(alias); n++) alias = "Calendar " + n
-      aliases.add(alias)
-      return alias
-    }
-    // Kept calendars keep their ID and alias, so the agent still recognizes them.
-    grants = choices?.flatMap(({ index, access }) => {
-      const calendar = items[index]
-      if (!calendar || !access) return []
-      const old = previous[index]
-      return {
-        id: old?.id ?? "cal_" + randomUUID(),
-        ref: calendar.ref,
-        alias: old?.alias ?? nextAlias(),
-        ...grantAccess(access),
-      }
-    })
+    const chosen = choices?.flatMap(({ index, access }) =>
+      items[index] && access
+        ? [{ calendar: items[index], mode: access, old: previous[index] }]
+        : [],
+    )
+    const aliases = assignAliases(chosen ?? [])
+    // Kept calendars keep their ID, so the agent still recognizes them.
+    grants = chosen?.map(({ calendar, mode, old }, i) => ({
+      id: old?.id ?? "cal_" + randomUUID(),
+      ref: calendar.ref,
+      alias: aliases[i],
+      ...grantAccess(mode),
+    }))
   }
   if (!grants?.length)
     throw new ClientError(

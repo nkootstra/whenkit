@@ -28,6 +28,8 @@ import {
   publicGrant,
 } from "./access.js"
 import { displayCalendar, text } from "./render.js"
+import { nextAlias } from "./aliases.js"
+import { cli } from "./invocation.js"
 
 export async function chooseGrants(
   items: readonly Calendar[],
@@ -88,7 +90,10 @@ export async function chooseGrants(
       }),
     )
     if (!mode) continue
-    const fallback = old?.alias ?? (label === "personal" ? text(name) : "")
+    const fallback =
+      label === "personal"
+        ? (old?.alias ?? text(name))
+        : nextAlias(calendar, mode, aliases, old?.alias)
     let alias = ""
     do {
       alias =
@@ -209,7 +214,7 @@ export async function administer(args: string[], subscription?: string) {
   }
   if (action === "revoke") return revokeProfile(config, label)
   if (!config.connections.length) {
-    console.error("Connect a calendar first. Run whenkit setup.")
+    console.error("Connect a calendar first. Run " + cli + " setup.")
     return 2
   }
   const connections = subscription
@@ -223,7 +228,9 @@ export async function administer(args: string[], subscription?: string) {
     subscription !== undefined,
   )
   if (!grants) {
-    console.error("No permissions saved. Connections remain available. Run whenkit connections.")
+    console.error(
+      "No permissions saved. Connections remain available. Run " + cli + " connections.",
+    )
     return 2
   }
   if (!grants.length) return revokeProfile(config, label)
@@ -235,14 +242,16 @@ export async function administer(args: string[], subscription?: string) {
     if (!setup) {
       console.error("Save this WHENKIT_TOKEN in the client's secret store. It is shown once.")
       console.log(token)
-      console.error("Run whenkit serve for client access.")
+      console.error("Run " + cli + " serve for client access.")
     }
   }
   if (setup)
     console.error(
-      config.paused ? "Saved. Run whenkit resume to enable reads." : "Saved. Run whenkit today.",
+      config.paused
+        ? "Saved. Run " + cli + " resume to enable reads."
+        : "Saved. Run " + cli + " today.",
     )
-  else if (profile) console.error("Access updated. Run whenkit agent list.")
+  else if (profile) console.error("Access updated. Run " + cli + " agent list.")
   return 0
 }
 
@@ -281,8 +290,8 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
       ),
     )
   else {
-    if (!profiles.length) console.log("No profiles. Run whenkit setup.")
-    if (config.paused) console.log("Reads paused. Run whenkit resume.")
+    if (!profiles.length) console.log("No profiles. Run " + cli + " setup.")
+    if (config.paused) console.log("Reads paused. Run " + cli + " resume.")
     const named = owner && profiles.some((p) => p.label !== "personal")
     const names = named ? await calendarNames(config) : new Map<string, string>()
     const refs = new Map(config.profiles.flatMap((p) => p.grants.map((g) => [g.id, g.ref])))

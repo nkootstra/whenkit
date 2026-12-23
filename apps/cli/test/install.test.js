@@ -218,7 +218,7 @@ test("one approval grants several calendars with separate access and private ali
   assert.deepEqual(
     result.calendars.map((c) => [c.alias, c.access, c.locations]),
     [
-      ["Schedule", "agenda", false],
+      ["Schedule", "titles", false],
       ["Schedule 2", "busy", false],
     ],
   )
@@ -354,8 +354,9 @@ test("the owner sees real calendar names after connecting and in the agent list"
   assert.doesNotMatch(lines.join(), /Adding/)
   const output = []
   t.mock.method(console, "log", (line) => output.push(line))
+  await changeAccess("codex", async () => [{ index: 0, access: "busy" }])
   await inspectProfiles(["agent", "list"], false, true)
-  assert.match(output.join("\n"), /Work \(shown as Calendar\) {2}· {2}Titles/)
+  assert.match(output.join("\n"), /Work \(shown as Calendar\) {2}· {2}Busy times/)
   output.length = 0
   await inspectProfiles(["agent", "list"], false)
   await inspectProfiles(["agent", "list"], true, true)
@@ -380,8 +381,8 @@ test("changing access keeps known calendars and never leaves an agent without on
   assert.deepEqual(
     profile.grants.map((g) => [g.alias, g.access, !!g.details]),
     [
-      ["Calendar", "agenda", true],
-      ["Calendar 2", "agenda", false],
+      ["Work", "agenda", true],
+      ["Family", "agenda", false],
     ],
   )
   assert.equal(profile.grants[0].id, before.id)
@@ -406,7 +407,7 @@ test("changing access keeps known calendars and never leaves an agent without on
 })
 
 for (const client of ["claude-code", "codex"])
-  test(client + " replaces a Whenkit entry that has no credential, but nothing else", async () => {
+  test(client + " replaces a Whenkit entry that has no credential, but nothing else", async (t) => {
     const write = (whenkit) =>
       writeFileSync(settings[client], JSON.stringify({ mcpServers: { whenkit } }))
     for (const kept of [
@@ -422,7 +423,10 @@ for (const client of ["claude-code", "codex"])
       assert.deepEqual(entry(client), kept)
     }
     write({ command: "npx", args: ["-y", "whenkit@0.2.0", "mcp"] })
+    const lines = []
+    t.mock.method(console, "error", (line) => lines.push(line))
     await connectClient(client, async ({ access }) => [{ index: 0, access }])
+    assert.match(lines.join("\n"), /Replaced the whenkit entry/)
     const [profile] = load().profiles
     assert.equal(entry(client).env.WHENKIT_TOKEN_FILE, credentialPath(profile.credential))
   })
@@ -439,7 +443,7 @@ test("an agent without a credential is told how to connect", async () => {
   try {
     const reply = await mcp.callTool({ name: "list_calendars", arguments: {} })
     assert.equal(reply.isError, true)
-    assert.match(reply.content[0].text, /not connected.*npx whenkit setup/)
+    assert.match(reply.content[0].text, /not connected.*npx whenkit@latest setup/)
   } finally {
     await mcp.close()
   }

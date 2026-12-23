@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { accessModes } from "./access.js"
 
 export const host = "127.0.0.1"
 export const port = 47831
@@ -51,7 +52,7 @@ export const responses = {
       z.strictObject({
         id: z.string(),
         alias: z.string(),
-        access: z.enum(["busy", "agenda"]),
+        access: z.enum(accessModes),
         locations: z.boolean(),
         details: z.boolean().optional(),
       }),

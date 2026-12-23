@@ -17,7 +17,8 @@ export async function directRead(
       : config.profiles.find((p) => p.label === "personal")
   if (!profile)
     throw new ClientError(
-      "Choose your personal calendars first.",
+      "Choose which calendars to show in the terminal first. Agents have their own list." +
+        "\nIn setup, open Calendars and more… and choose your calendars.",
       3,
       "setup_required",
       "whenkit setup",

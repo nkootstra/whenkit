@@ -38,6 +38,11 @@ struct Reply: Encodable {
     var grants: [Consent.Choice]? = nil
     var receipt: Receipt? = nil
     var silent: Bool? = nil
+    var results: [Saved]? = nil
+    // The later parts of a series that was split.
+    var parts: [Receipt]? = nil
+    // Nothing is left of the event.
+    var gone: Bool? = nil
 }
 
 func permission() -> String {

@@ -1,10 +1,5 @@
 import AppKit
 
-// Keeps a long list scrolled to its first calendar.
-private final class TopClipView: NSClipView {
-    override var isFlipped: Bool { true }
-}
-
 // Tick calendars, then choose one access level for all of them. Separate levels stay behind a checkbox.
 @MainActor final class CalendarPicker: NSView {
     static let width: CGFloat = 380

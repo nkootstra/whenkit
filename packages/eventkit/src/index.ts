@@ -22,89 +22,111 @@ const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Reply))
 const decodeKey = Schema.decodeUnknownEffect(Schema.fromJsonString(Key))
 const incomplete = () => new ReadError({ code: "coverage_incomplete" })
 
+function reader(bridge: Bridge) {
+  const capacity = Semaphore.makeUnsafe(32)
+  const serial = Semaphore.makeUnsafe(1)
+  const request = Effect.fn("EventKit.request")(function* (input: object) {
+    const response = yield* Effect.tryPromise({
+      try: (signal) => bridge.request(input, signal),
+      catch: incomplete,
+    }).pipe(serial.withPermits(1), capacity.withPermitsIfAvailable(1))
+    if (Option.isNone(response)) return yield* incomplete()
+    const { id, frame } = response.value
+    const reply = yield* decode(frame, { onExcessProperty: "error" }).pipe(
+      Effect.mapError(incomplete),
+    )
+    if (reply.id !== id) return yield* incomplete()
+    if (reply.status === "too_large") return yield* new ReadError({ code: "too_large" })
+    if (reply.status !== "ok" || (reply.calendars && reply.results)) return yield* incomplete()
+    return reply
+  })
+
+  const calendars = CalendarReader.of({
+    inventory: Effect.gen(function* () {
+      const { calendars } = yield* request({ op: "inventory" })
+      if (!calendars) return yield* incomplete()
+      return calendars.map(({ key, name, account, color, writable }) => ({
+        ref: JSON.stringify({ source: key.source, calendar: key.calendar }),
+        name,
+        account,
+        ...(color ? { color } : {}),
+        ...(writable ? { writable } : {}),
+      }))
+    }),
+    query: Effect.fn("EventKit.query")(function* (window, selections) {
+      const byId = new Map(selections.map((s) => [s.id, s]))
+      if (byId.size !== selections.length) return yield* incomplete()
+      const items = []
+      for (const { id, ref, agenda, locations, details } of selections) {
+        const key = yield* decodeKey(ref, { onExcessProperty: "error" }).pipe(
+          Effect.mapError(incomplete),
+        )
+        items.push({
+          id,
+          key,
+          agenda,
+          locations,
+          ...(agenda && locations && details ? { details: true } : {}),
+        })
+      }
+      const { results } = yield* request({
+        op: "query",
+        from: window.from,
+        to: window.to,
+        selections: items,
+      })
+      if (!results || results.length !== byId.size) return yield* incomplete()
+      for (const { calendarId, occurrences } of results) {
+        const grant = byId.get(calendarId)
+        byId.delete(calendarId)
+        if (
+          !grant ||
+          occurrences.some(
+            (event) =>
+              (event.details !== undefined &&
+                !(grant.agenda && grant.locations && grant.details)) ||
+              (!grant.agenda &&
+                (event.title !== undefined ||
+                  event.startDate !== undefined ||
+                  event.endDate !== undefined)) ||
+              (!grant.locations && (event.location !== undefined || event.coordinates)),
+          )
+        ) {
+          return yield* incomplete()
+        }
+      }
+      return results
+    }),
+  })
+
+  // For changes that need no window. The app answers "ask" when one does.
+  const change = (op: "add" | "change", request: object, signal?: AbortSignal) =>
+    Effect.runPromise(
+      Effect.tryPromise((signal) => bridge.request({ op, [op]: request }, signal, true)).pipe(
+        serial.withPermits(1),
+      ),
+      { signal },
+    ).then(({ id, frame }) => {
+      const response = JSON.parse(frame)
+      if (response.v !== 1 || response.id !== id || response.status !== "ok" || !response.reply)
+        throw Error("Invalid companion reply")
+      return JSON.stringify(response.reply)
+    })
+  return { calendars, change }
+}
+
 export const eventKit = (app: string) =>
   Layer.effect(
     CalendarReader,
-    Effect.gen(function* () {
-      const bridge = yield* Effect.acquireRelease(
-        Effect.sync(() => new Bridge(app)),
-        (reader) => Effect.sync(() => reader.close()),
-      )
-
-      const capacity = yield* Semaphore.make(32)
-      const serial = yield* Semaphore.make(1)
-      const request = Effect.fn("EventKit.request")(function* (input: object) {
-        const response = yield* Effect.tryPromise({
-          try: (signal) => bridge.request(input, signal),
-          catch: incomplete,
-        }).pipe(serial.withPermits(1), capacity.withPermitsIfAvailable(1))
-        if (Option.isNone(response)) return yield* incomplete()
-        const { id, frame } = response.value
-        const reply = yield* decode(frame, { onExcessProperty: "error" }).pipe(
-          Effect.mapError(incomplete),
-        )
-        if (reply.id !== id) return yield* incomplete()
-        if (reply.status === "too_large") return yield* new ReadError({ code: "too_large" })
-        if (reply.status !== "ok" || (reply.calendars && reply.results)) return yield* incomplete()
-        return reply
-      })
-
-      return CalendarReader.of({
-        inventory: Effect.gen(function* () {
-          const { calendars } = yield* request({ op: "inventory" })
-          if (!calendars) return yield* incomplete()
-          return calendars.map(({ key, name, account, color, writable }) => ({
-            ref: JSON.stringify({ source: key.source, calendar: key.calendar }),
-            name,
-            account,
-            ...(color ? { color } : {}),
-            ...(writable ? { writable } : {}),
-          }))
-        }),
-        query: Effect.fn("EventKit.query")(function* (window, selections) {
-          const byId = new Map(selections.map((s) => [s.id, s]))
-          if (byId.size !== selections.length) return yield* incomplete()
-          const items = []
-          for (const { id, ref, agenda, locations, details } of selections) {
-            const key = yield* decodeKey(ref, { onExcessProperty: "error" }).pipe(
-              Effect.mapError(incomplete),
-            )
-            items.push({
-              id,
-              key,
-              agenda,
-              locations,
-              ...(agenda && locations && details ? { details: true } : {}),
-            })
-          }
-          const { results } = yield* request({
-            op: "query",
-            from: window.from,
-            to: window.to,
-            selections: items,
-          })
-          if (!results || results.length !== byId.size) return yield* incomplete()
-          for (const { calendarId, occurrences } of results) {
-            const grant = byId.get(calendarId)
-            byId.delete(calendarId)
-            if (
-              !grant ||
-              occurrences.some(
-                (event) =>
-                  (event.details !== undefined &&
-                    !(grant.agenda && grant.locations && grant.details)) ||
-                  (!grant.agenda &&
-                    (event.title !== undefined ||
-                      event.startDate !== undefined ||
-                      event.endDate !== undefined)) ||
-                  (!grant.locations && (event.location !== undefined || event.coordinates)),
-              )
-            ) {
-              return yield* incomplete()
-            }
-          }
-          return results
-        }),
-      })
-    }),
+    Effect.acquireRelease(
+      Effect.sync(() => new Bridge(app)),
+      (bridge) => Effect.sync(() => bridge.close()),
+    ).pipe(Effect.map((bridge) => reader(bridge).calendars)),
   )
+
+// For a session with several reads. Starting the app takes most of the time of a read. It still
+// asks EventKit again on every request, so nothing here can be out of date.
+export function keepEventKit(app: string, idle = 300_000) {
+  const { calendars, change } = reader(new Bridge(app, idle))
+  return { layer: Layer.succeed(CalendarReader, calendars), change }
+}

@@ -33,10 +33,14 @@ private final class Store: EKEventStore {
     override func predicateForEvents(withStart startDate: Date, end endDate: Date,
                                      calendars: [EKCalendar]?) -> NSPredicate { NSPredicate(value: true) }
     override func events(matching predicate: NSPredicate) -> [EKEvent] { items }
+    var pending = [EKEvent]()
     override func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws {
-        if fails { throw ReadFailure.incomplete }
-        saved.append(event)
+        if fails, pending.count == failAfter { throw ReadFailure.incomplete }
+        pending.append(event)
     }
+    var failAfter = 0
+    override func commit() throws { saved += pending; pending = [] }
+    override func reset() { pending = [] }
 
     func busy(_ title: String, _ from: Double, _ to: Double) {
         let event = EKEvent(eventStore: self)
@@ -48,8 +52,9 @@ private final class Store: EKEventStore {
     }
 
     var suggestion: Suggestion {
-        Suggestion(client: "Claude Code", calendar: work.key, title: "Dentist", start: 3_600_000, end: 7_200_000,
-                   location: "12 Main Street", notes: "Bring card")
+        Suggestion(client: "Claude Code", calendar: work.key, events: [
+            Draft(title: "Dentist", start: 3_600_000, end: 7_200_000, location: "12 Main Street", notes: "Bring card"),
+        ])
     }
 }
 
@@ -117,7 +122,7 @@ private final class Store: EKEventStore {
     store.items.last!.isAllDay = true
     store.busy("Free", 3600, 7200)
     store.items.last!.availability = .free
-    let found = store.suggestion.time!.overlaps(in: store)
+    let found = store.suggestion.events[0].time!.overlaps(in: store)
     #expect(found.contains("Lunch") && found.contains("Call"))
     #expect(!found.contains("Before") && !found.contains("After") && !found.contains("Birthday"))
     #expect(Suggestion.summary([]) == nil)
@@ -169,4 +174,53 @@ private final class Store: EKEventStore {
     #expect(ask(.alertSecondButtonReturn) == "cancelled" && ask(.abort) == "cancelled" && saves == 0)
     #expect(ask(.alertFirstButtonReturn) == "approved" && saves == 1)
     #expect(ask(.alertFirstButtonReturn, saved: false) == "failed")
+}
+
+@MainActor @Test func severalEventsShareOneWindowAndTheOwnerCanLeaveSomeOut() throws {
+    _ = NSApplication.shared
+    let store = Store()
+    let drafts = ["Train", "Hotel", "Dinner"].map { Draft(title: $0, start: 3_600_000, end: 7_200_000, notes: "Note \($0)") }
+    let plan = Suggestion(client: "Claude Code", calendar: store.work.key, events: drafts)
+    let reply = plan.add(store: store, access: { "fullAccess" }, run: { alert in
+        #expect(alert.messageText == "Add 3 events?")
+        let list = alert.accessoryView as? EventList
+        #expect(list?.boxes.map(\.title) == ["Train", "Hotel", "Dinner"])
+        #expect(list?.facts.enumerated().allSatisfy { $1.stringValue.contains("Note " + drafts[$0].title) } == true)
+        #expect(alert.buttons[0].title == "Add 3 Events" && alert.buttons[0].keyEquivalent == "")
+        list?.boxes[1].performClick(nil)
+        #expect(alert.buttons[0].title == "Add 2 Events")
+        return .alertFirstButtonReturn
+    })
+    #expect(reply.status == "added" && reply.results?.map(\.added) == [true, false, true])
+    #expect(store.saved.map(\.title) == ["Train", "Dinner"])
+
+    // A failure halfway leaves nothing behind.
+    let broken = Store()
+    (broken.fails, broken.failAfter) = (true, 1)
+    let other = Suggestion(client: "Claude Code", calendar: broken.work.key, events: drafts)
+    #expect(other.add(store: broken, access: { "fullAccess" }, run: { _ in .alertFirstButtonReturn }).status == "failed")
+    #expect(broken.saved.isEmpty && broken.pending.isEmpty)
+}
+
+@MainActor @Test func theReaderNeverOpensAWindow() {
+    let store = Store()
+    #expect(store.suggestion.add(store: store, access: { "fullAccess" }, run: nil).status == "ask")
+    #expect(store.saved.isEmpty)
+}
+
+@Test func olderSessionsStillSendOneEventWithoutAList() throws {
+    let old = #"{"client":"Claude Code","calendar":{"source":"s","calendar":"c"},"title":"Dentist","start":1,"end":2,"agent":"a"}"#
+    let request = try JSONDecoder().decode(Suggestion.self, from: Data(old.utf8))
+    #expect(request.events.map(\.title) == ["Dentist"] && request.events[0].valid && request.agent == "a")
+}
+
+@Test func anotherTimeZoneShowsBothClocks() throws {
+    let zone = try #require(TimeZone(identifier: "Europe/Amsterdam"))
+    var call = Draft(title: "Call", start: 1_804_687_200_000, end: 1_804_690_800_000, zone: "America/New_York")
+    let text = try #require(call.time?.text(locale: Locale(identifier: "en_US"), zone: zone))
+    #expect(text.contains("3:00") && text.contains("9:00") && text.hasSuffix("New York time"))
+    let store = EKEventStore()
+    #expect(call.event(in: EKCalendar(for: .event, eventStore: store), store)?.timeZone?.identifier == "America/New_York")
+    call.zone = "Mars/Olympus"
+    #expect(!call.valid)
 }

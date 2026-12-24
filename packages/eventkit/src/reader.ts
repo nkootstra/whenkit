@@ -43,11 +43,17 @@ async function connect(app: string, signal: AbortSignal) {
   }
 }
 
-function exchange(socket: Socket, request: string): Promise<string> {
+class Disconnected extends Error {}
+
+function exchange(socket: Socket, request: string, patience: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
-    const timeout = setTimeout(() => socket.destroy(), 5000)
+    let late = false
+    const timeout = setTimeout(() => {
+      late = true
+      socket.destroy()
+    }, patience)
     function finish() {
       clearTimeout(timeout)
       socket.off("data", receive)
@@ -55,7 +61,7 @@ function exchange(socket: Socket, request: string): Promise<string> {
     }
     function closed() {
       finish()
-      reject(new Error("Reader disconnected"))
+      reject(late || size ? new Error("Reader failed") : new Disconnected())
     }
     function receive(chunk: Buffer) {
       size += chunk.length
@@ -75,30 +81,62 @@ function exchange(socket: Socket, request: string): Promise<string> {
 }
 
 export class Bridge {
-  constructor(private readonly app: string) {}
+  // With idle, the reader stays open between requests and closes after that many milliseconds.
+  constructor(
+    private readonly app: string,
+    private readonly idle?: number,
+  ) {}
   private socket?: Socket
   private closed = false
+  private quiet?: NodeJS.Timeout
 
   close() {
     this.closed = true
     this.socket?.destroy()
   }
 
-  async request(input: object, signal: AbortSignal) {
+  private rest(socket: Socket) {
+    if (this.idle === undefined) return
+    // An open reader must not keep a finished session alive.
+    socket.unref()
+    this.quiet = setTimeout(() => socket.destroy(), this.idle).unref()
+  }
+
+  // A change is never sent twice, because the first try may have reached the calendar.
+  async request(input: object, signal: AbortSignal, change = false) {
     signal.throwIfAborted()
     if (this.closed) throw Error("Reader closed")
     const id = randomUUID()
     const request = JSON.stringify({ ...input, v: 1, id })
     if (Buffer.byteLength(request) >= 262144) throw Error("Request too large")
-    const socket =
-      this.socket && !this.socket.destroyed ? this.socket : await connect(this.app, signal)
+    clearTimeout(this.quiet)
+    const kept = this.socket && !this.socket.destroyed ? this.socket.ref() : undefined
+    try {
+      return { id, frame: await this.send(kept, request, signal, change ? 30_000 : 5000) }
+    } catch (error) {
+      // A reader that closed while nobody used it says nothing about the calendar. Open a new one.
+      if (change || !kept || !(error instanceof Disconnected) || signal.aborted || this.closed)
+        throw error
+      return { id, frame: await this.send(undefined, request, signal, 5000) }
+    }
+  }
+
+  private async send(
+    open: Socket | undefined,
+    request: string,
+    signal: AbortSignal,
+    patience: number,
+  ) {
+    const socket = open ?? (await connect(this.app, signal))
     const abort = () => socket.destroy()
     try {
       signal.throwIfAborted()
       if (this.closed) throw Error("Reader closed")
       this.socket = socket
       signal.addEventListener("abort", abort, { once: true })
-      return { id, frame: await exchange(socket, request) }
+      const frame = await exchange(socket, request, patience)
+      this.rest(socket)
+      return frame
     } catch (error) {
       socket.destroy()
       throw error

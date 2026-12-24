@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
+checks="$PWD/test/installed.mjs"
 version=$(node -p "require('./package.json').version")
 prefix=$(mktemp -d)
 archive=$(npm pack --silent --ignore-scripts --pack-destination "$prefix")
@@ -26,6 +27,7 @@ test -s "$prefix/lib/node_modules/whenkit/dist/worker.js"
 test -s "$prefix/lib/node_modules/whenkit/dist/skills/whenkit/SKILL.md"
 ./bin/whenkit mcp install planner --dry-run --json | grep -q '"outcome":"preview"'
 ./bin/whenkit mcp </dev/null
+node "$checks" "$prefix/lib/node_modules/whenkit"
 test ! -e "$HOME/.whenkit"
 for _ in {1..10}; do
   status=0

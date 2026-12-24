@@ -1,6 +1,6 @@
 {
   "name": "whenkit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "mcpName": "io.github.nkootstra/whenkit",
   "license": "MIT",
   "repository": {
@@ -19,29 +19,30 @@
     "dist/cli.js",
     "dist/chunk-*.js",
     "dist/Whenkit.app",
+    "dist/THIRD-PARTY-NOTICES.txt",
     "dist/worker.js",
     "dist/skills/whenkit"
   ],
   "scripts": {
-    "build": "tsc --noEmit && rm -f dist/chunk-*.js && esbuild --splitting --chunk-names=chunk-[hash] src/cli.ts src/run.ts ../../packages/ical/dist/worker.js --bundle --platform=node --format=esm --target=node22 --outdir=dist --entry-names=[name] --external:ical.js --external:ipaddr.js --external:effect --external:@effect/platform-node-shared --external:zod --external:@js-temporal/polyfill --external:@modelcontextprotocol/sdk && mkdir -p dist/skills && cp -R ../../skills/whenkit dist/skills/",
+    "build": "tsc --noEmit && node build.mjs",
     "test": "tsc --outDir .test-dist --declaration false && node --test test/*.test.js",
     "package:mac": "bash ../../packages/eventkit/native/build.sh",
     "test:package": "bash test/package.sh"
   },
   "dependencies": {
+    "ical.js": "2.2.1"
+  },
+  "devDependencies": {
     "@effect/platform-node-shared": "4.2.1",
     "@js-temporal/polyfill": "0.5.1",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "effect": "4.2.1",
-    "ical.js": "2.2.1",
-    "ipaddr.js": "2.5.0",
-    "zod": "4.6.7"
-  },
-  "devDependencies": {
     "@whenkit/core": "*",
     "@whenkit/eventkit": "*",
     "@whenkit/ical": "*",
-    "esbuild": "0.28.2"
+    "effect": "4.2.1",
+    "esbuild": "0.28.2",
+    "ipaddr.js": "2.5.0",
+    "zod": "4.6.7"
   },
   "description": "Let Claude Code and Codex find free time in your calendar. You choose what each one can see.",
   "keywords": [

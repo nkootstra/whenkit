@@ -65,6 +65,18 @@ With `--client`, the profile also records which client was configured. Whenkit c
 
 Legacy bearer tokens still require the local service.
 
+## Adding events
+
+Reading stays the default. A grant with `write` lets one local MCP profile call `add_event` for that calendar. HTTP has no route for it. These flags live on the grant because older versions ignore unknown grant fields but reject unknown profile fields.
+
+The CLI validates and cleans the text, then starts the signed app with the request in an owner-only file. The app shows the same values it saves. It closes without saving after five minutes, or when the request file disappears because the caller cancelled. Overlaps appear in the window and never in the reply. One suggestion waits at a time per server.
+
+After saving, the app returns a receipt with the identifiers, title and times of the event, signed with a key that only the app can read from the keychain. The CLI stores it in `added.json`. A change or removal must bring a valid receipt for the same agent. The app finds the event by its local identifier, then by the identifier from the calendar server. Without a keychain key, events are still added, but agents cannot change them.
+
+`added.json` also holds the request behind each event, so a repeated request finds the existing event instead of adding another. This compares only with events the same agent added, because a match with other events would reveal them. If the file cannot be read, every event needs a click.
+
+With `silent`, the app skips the window only if its own keychain item names the same agent and calendar. Only the approval window creates that item, so a changed `grants.json` falls back to asking. The app refuses an item made by another program and never lets macOS offer to unlock one. The event must also match its receipt and have no guests. Turning it off, unsharing the calendar or disconnecting the agent empties the item and then deletes it. macOS lets a newer build change an item from an older one but not delete it, so an empty item can stay. The CLI allows 10 silent actions an hour per agent. The app does not enforce this limit. A process with a shell under the same account can start the app with a known agent ID while the approval exists. This follows from the operating system account being the trust boundary.
+
 Neither terminal detection nor file modes isolate processes running as the same user. The profile name is a caller-supplied label. Only connect trusted local clients this way. For untrusted tools, isolate the processes and expose only a scoped interface.
 
 `seen.json` holds truncated digests of the calendars that existed when the owner last chose access for each profile. Local reads and `doctor` compare it with the current list to report new calendars. It is separate from `grants.json` because older versions reject unknown settings. Losing it only resets the starting point.

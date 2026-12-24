@@ -1,6 +1,6 @@
 # Whenkit
 
-Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit is read-only.
+Let Claude Code and Codex find free time in your calendar, and choose what each one can see. Whenkit only reads your calendars, unless you let an agent add events.
 
 ```sh
 npx whenkit@latest setup
@@ -104,6 +104,12 @@ Other local agents can use the CLI, HTTP or MCP.
 
 Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS](apps/cli/README.md#agent-assisted-setup-on-macos) or [manual setup for scripts and agents](apps/cli/README.md#manual-setup-for-scripts-and-agents). Grant **Everything** only to trusted clients. Notes and links can contain passwords.
 
+### Let an agent add events
+
+This is off until you turn it on, and needs macOS 14 or later on Apple Silicon. Run `npx whenkit setup`, choose the agent and then **Let it suggest events…**. Pick one calendar and open a new session in that agent. Ask something like “Find an hour for the dentist on Friday and add it.”
+
+A window shows the event and anything it overlaps. Nothing is added until you click **Add Event**. The agent can also change or remove events it added, never your other ones. Run `npx whenkit added` to see what your agents did. To skip the window, choose **Add events without asking…** in the same menu. See [how adding events works](apps/cli/README.md#add-events) before you do.
+
 ## Troubleshooting
 
 Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calendar access.
@@ -131,7 +137,7 @@ Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calen
 
 ## Remove Whenkit
 
-1. Run `npx whenkit setup` and disconnect each agent.
+1. Run `npx whenkit setup` and disconnect each agent. This also removes any approval to add events without asking.
 2. Open **System Settings → Privacy & Security → Calendars** and turn off **Whenkit**.
 3. Delete the `~/.whenkit` folder. It holds your settings and subscription links.
 4. If you installed Whenkit globally, run `npm uninstall -g whenkit`.

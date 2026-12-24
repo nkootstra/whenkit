@@ -9,6 +9,6 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It does not change events.</string>
+    <string>Whenkit reads times and, with your approval, titles, locations, invitees, organizers, links and notes. It adds or changes events only with your approval.</string>
 </dict>
 </plist>

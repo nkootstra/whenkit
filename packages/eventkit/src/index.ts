@@ -8,6 +8,7 @@ const CalendarItem = Schema.Struct({
   key: Key,
   name: Schema.String,
   account: Schema.String,
+  writable: Schema.optionalKey(Schema.Boolean),
   color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/))),
 })
 const Reply = Schema.Struct({
@@ -52,11 +53,12 @@ export const eventKit = (app: string) =>
         inventory: Effect.gen(function* () {
           const { calendars } = yield* request({ op: "inventory" })
           if (!calendars) return yield* incomplete()
-          return calendars.map(({ key, name, account, color }) => ({
+          return calendars.map(({ key, name, account, color, writable }) => ({
             ref: JSON.stringify({ source: key.source, calendar: key.calendar }),
             name,
             account,
             ...(color ? { color } : {}),
+            ...(writable ? { writable } : {}),
           }))
         }),
         query: Effect.fn("EventKit.query")(function* (window, selections) {

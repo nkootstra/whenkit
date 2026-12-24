@@ -36,6 +36,7 @@ import {
 } from "./clients.js"
 import { cli } from "./invocation.js"
 import { changeAccess, connectClient, repairConnection } from "./onboarding.js"
+import { allowEvents, allowSilent, askAgain, stopEvents } from "./events.js"
 import { revokeProfile } from "./profiles.js"
 import { accessChoice, accessMode, clientIds, type ClientId } from "./access.js"
 
@@ -350,6 +351,17 @@ export function setupChoices(config: Config, appleAvailable: boolean) {
   ]
 }
 
+function eventChoices(grants: Config["profiles"][number]["grants"]) {
+  const grant = grants.find((g) => g.write)
+  if (!grant) return [{ title: "Let it suggest events…", value: "events" }]
+  return [
+    grant.silent
+      ? { title: "Ask before adding events", value: "ask" }
+      : { title: "Add events without asking…", value: "silent" },
+    { title: "Stop event suggestions", value: "stop" },
+  ]
+}
+
 type SetupResult = { exit: number } | { subscription?: string }
 export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
   while (true) {
@@ -393,6 +405,7 @@ export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
             ? [{ title: "Fix connection (" + clientStates[state] + ")", value: "repair" }]
             : []),
           { title: "Change access", value: "change" },
+          ...(appleAvailable && file ? eventChoices(choice.profile.grants) : []),
           { title: "Disconnect", value: "disconnect" },
           { title: "Back", value: "back" },
         ],
@@ -400,6 +413,22 @@ export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
     )
     if (next === "repair" && file) {
       await repairConnection(choice.id, file)
+      return { exit: 0 }
+    }
+    if (next === "events") {
+      if (await allowEvents(choice.profile.label)) return { exit: 0 }
+      continue
+    }
+    if (next === "silent") {
+      await allowSilent(choice.profile.label)
+      return { exit: 0 }
+    }
+    if (next === "ask") {
+      await askAgain(choice.profile.label)
+      return { exit: 0 }
+    }
+    if (next === "stop") {
+      await stopEvents(choice.profile.label)
       return { exit: 0 }
     }
     if (next === "change") return { exit: await changeAccess(choice.profile.label) }

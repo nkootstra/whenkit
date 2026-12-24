@@ -10,6 +10,10 @@ export const Grant = Schema.Struct({
   access: Schema.Literals(["busy", "agenda"]),
   locations: Schema.Boolean,
   details: Schema.optionalKey(Schema.Boolean),
+  // The agent may suggest events for this calendar. The owner approves each one.
+  write: Schema.optionalKey(Schema.Boolean),
+  // Without asking each time. The Mac app checks its own record of the approval as well.
+  silent: Schema.optionalKey(Schema.Boolean),
 })
 export interface Grant extends Schema.Schema.Type<typeof Grant> {}
 
@@ -19,6 +23,7 @@ export interface Calendar {
   readonly name: string
   // Only for showing the calendar to its owner.
   readonly color?: string
+  readonly writable?: boolean
 }
 
 export interface Selection {

@@ -36,6 +36,7 @@ struct Reply: Encodable {
     var counts: [Int]? = nil
     var index: Int? = nil
     var grants: [Consent.Choice]? = nil
+    var receipt: Receipt? = nil
 }
 
 func permission() -> String {
@@ -76,6 +77,19 @@ struct Whenkit {
             defer { timer.invalidate() }
             return request.present()
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "add" {
+            return Suggestion.answer(path: CommandLine.arguments[2])
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "change" {
+            return Change.answer(path: CommandLine.arguments[2])
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "silent" {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            return SilentAdding.answer(path: CommandLine.arguments[2])
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "ask-again" {
+            return SilentAdding.forget(path: CommandLine.arguments[2])
+        }
         let mode = CommandLine.arguments.last
         guard mode == "auth" || mode == "probe" else { return Reply(status: permission()) }
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -101,7 +115,7 @@ struct Whenkit {
     @MainActor static func confirmAccess(_ run: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Allow Whenkit to read calendars?"
-        alert.informativeText = "macOS only offers full access. Next, you choose which calendars to share and how much of them. Whenkit does not change events."
+        alert.informativeText = "macOS only offers full access. Next, you choose which calendars to share and how much of them. Whenkit adds or changes events only with your approval."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         return run(alert) == .alertFirstButtonReturn

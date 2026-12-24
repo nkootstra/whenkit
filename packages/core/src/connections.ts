@@ -49,6 +49,7 @@ export function combine(sources: readonly Source[]) {
                 name: calendar.name,
                 account: [source.name, calendar.account].filter(Boolean).join(" / "),
                 ...(calendar.color ? { color: calendar.color } : {}),
+                ...(calendar.writable ? { writable: true } : {}),
               })
             }
           }

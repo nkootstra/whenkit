@@ -58,7 +58,7 @@ import Testing
         let confirmed = Whenkit.confirmAccess { alert in
             #expect(alert.buttons.map(\.title) == ["Continue", "Cancel"])
             #expect(alert.informativeText.contains("full access"))
-            #expect(alert.informativeText.contains("does not change events"))
+            #expect(alert.informativeText.contains("only with your approval"))
             return response
         }
         #expect(confirmed == (response == .alertFirstButtonReturn))

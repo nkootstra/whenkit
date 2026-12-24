@@ -1,0 +1,166 @@
+import AppKit
+import CryptoKit
+import EventKit
+import Testing
+@testable import Whenkit
+
+private final class Source: EKSource {
+    override var sourceIdentifier: String { "test" }
+    override var title: String { "iCloud" }
+}
+
+private final class Writable: EKCalendar {
+    override var allowsContentModifications: Bool { true }
+}
+
+private final class Item: EKEvent {
+    override var eventIdentifier: String! { "event-1" }
+    override var calendarItemExternalIdentifier: String! { "server-1" }
+}
+
+private final class Store: EKEventStore {
+    lazy var work: EKCalendar = {
+        let calendar = EKCalendar(for: .event, eventStore: self)
+        calendar.source = Source()
+        calendar.title = "Whenkit"
+        object_setClass(calendar, Writable.self)
+        return calendar
+    }()
+    lazy var item: EKEvent = {
+        let event = EKEvent(eventStore: self)
+        object_setClass(event, Item.self)
+        event.calendar = work
+        event.title = "Dentist"
+        event.startDate = Date(timeIntervalSince1970: 3600)
+        event.endDate = Date(timeIntervalSince1970: 7200)
+        return event
+    }()
+    var resynced = false
+    var gone = false
+    var saves = 0
+    var removes = 0
+    override func event(withIdentifier identifier: String) -> EKEvent? { gone || resynced || identifier != "event-1" ? nil : item }
+    override func calendarItems(withExternalIdentifier id: String) -> [EKCalendarItem] { gone || id != "server-1" ? [] : [item] }
+    override func predicateForEvents(withStart startDate: Date, end endDate: Date,
+                                     calendars: [EKCalendar]?) -> NSPredicate { NSPredicate(value: true) }
+    override func events(matching predicate: NSPredicate) -> [EKEvent] { [item] }
+    override func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws { saves += 1 }
+    override func remove(_ event: EKEvent, span: EKSpan, commit: Bool) throws { removes += 1 }
+}
+
+private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
+@Sendable private func key() -> SymmetricKey? { secret }
+
+@MainActor private func run(_ change: Change, _ store: Store, silentFor calendar: CalendarKey? = nil,
+                            wanted: Bool = true, ask: @escaping (NSAlert) -> NSApplication.ModalResponse = { _ in
+                                Issue.record("Unexpected window")
+                                return .alertSecondButtonReturn
+                            }) -> String {
+    _ = NSApplication.shared
+    return change.run(store: store, access: { "fullAccess" }, wanted: { wanted },
+                      allowed: { $0 == "a" ? calendar : nil }, key: key, ask: ask).status
+}
+
+@MainActor private func change(_ action: Change.Action, _ store: Store, silent: Bool? = nil) -> Change {
+    Change(action: action, receipt: Receipt.issue(for: store.item, agent: "a", key: key)!, client: "Claude Code",
+           agent: "a", silent: silent)
+}
+
+@MainActor @Test func onlyAnUntamperedReceiptReachesAnEvent() {
+    let store = Store()
+    let good = change(.remove, store)
+    let r = good.receipt
+    let forged = Receipt(agent: r.agent, calendar: r.calendar, event: "someone-elses", external: r.external,
+                         title: r.title, start: r.start, end: r.end, seal: r.seal)
+    var unsigned = r
+    unsigned.seal = nil
+    let foreign = unsigned.signed(key: { SymmetricKey(size: .bits256) })!
+    for receipt in [forged, unsigned, foreign] {
+        #expect(run(Change(action: .remove, receipt: receipt, agent: "a", silent: true), store, silentFor: store.work.key) == "unknown")
+    }
+    #expect(run(Change(action: .remove, receipt: r, agent: "b"), store) == "unknown")
+    #expect(run(Change(action: .check, receipt: r, agent: "a"), store) == "present")
+    store.resynced = true
+    #expect(run(Change(action: .check, receipt: r, agent: "a"), store) == "present")
+    store.gone = true
+    #expect(run(good, store) == "missing")
+    #expect(store.removes == 0 && store.saves == 0)
+}
+
+@MainActor @Test func changesHappenOnlyAfterTheButton() {
+    let store = Store()
+    var move = change(.change, store)
+    move.start = 7_200_000
+    move.end = 10_800_000
+    move.location = "Main Street"
+    for answer in [NSApplication.ModalResponse.alertSecondButtonReturn, .abort] {
+        #expect(run(move, store, ask: { _ in answer }) == "cancelled")
+    }
+    #expect(run(move, store, wanted: false, ask: { _ in .alertFirstButtonReturn }) == "cancelled")
+    // An edit while the window is open means it showed something else.
+    #expect(run(move, store, ask: { _ in store.item.title = "Other"; return .alertFirstButtonReturn }) == "failed")
+    store.item.title = "Dentist"
+    #expect(store.saves == 0 && store.item.location == nil)
+    let moved = run(move, store, ask: { alert in
+        #expect(alert.messageText == "Change “Dentist”?")
+        for part in ["From ", "To ", "New location: Main Street", "Requested by Claude Code", "iCloud — Whenkit"] {
+            #expect(alert.informativeText.contains(part))
+        }
+        #expect(!alert.informativeText.contains("Overlaps") && !alert.informativeText.contains("edited"))
+        #expect(alert.buttons[0].keyEquivalent == "")
+        return .alertFirstButtonReturn
+    })
+    #expect(moved == "changed")
+    #expect(store.saves == 1 && store.item.startDate == Date(timeIntervalSince1970: 7200) && store.item.title == "Dentist")
+}
+
+@MainActor @Test func silentChangesStopAtAnythingTheOwnerEdited() {
+    let store = Store()
+    let calendar = store.work.key
+    var windows = 0
+    let no: (NSAlert) -> NSApplication.ModalResponse = { _ in windows += 1; return .alertSecondButtonReturn }
+    let remove = change(.remove, store, silent: true)
+    #expect(run(remove, store, silentFor: calendar) == "removed" && store.removes == 1)
+    #expect(run(remove, store, ask: no) == "cancelled")
+    #expect(run(remove, store, silentFor: CalendarKey(source: "test", calendar: "other"), ask: no) == "cancelled")
+    store.item.title = "Dentist, bring card"
+    let edited = run(remove, store, silentFor: calendar, ask: { alert in
+        #expect(alert.informativeText.contains("edited after Whenkit added it"))
+        return no(alert)
+    })
+    #expect(edited == "cancelled")
+    // The owner removes an event from the terminal, and still answers here.
+    #expect(run(Change(action: .remove, receipt: remove.receipt, silent: true), store, silentFor: calendar, ask: no) == "cancelled")
+    #expect(windows == 4 && store.removes == 1)
+}
+
+@MainActor @Test func aRepeatingEventIsNotMoved() {
+    let store = Store()
+    store.item.recurrenceRules = [Repeat(every: "week").rule()!]
+    var move = change(.change, store)
+    move.start = 7_200_000
+    move.end = 10_800_000
+    #expect(run(move, store) == "failed")
+    let removed = run(change(.remove, store), store, ask: { alert in
+        #expect(alert.informativeText.contains("every repeat"))
+        return .alertFirstButtonReturn
+    })
+    #expect(removed == "removed")
+}
+
+@Test func daysRepeatsAndRemindersReadLikeTheyAreSaved() throws {
+    let locale = Locale(identifier: "en_US")
+    let days = try #require(EventTime(start: nil, end: nil, days: ["2026-12-30", "2026-12-31"]))
+    #expect(days.allDay && days.text(locale: locale).contains("30") && days.text(locale: locale).hasSuffix("all day"))
+    #expect(EventTime(start: nil, end: nil, days: ["2026-12-31", "2026-12-30"]) == nil)
+    #expect(EventTime(start: 5, end: 5, days: nil) == nil)
+
+    let weekly = Repeat(every: "week", interval: 2, on: [3, 5], until: "2027-03-01")
+    #expect(weekly.text(locale: locale) == "Repeats every 2 weeks on Tuesday, Thursday, until March 1, 2027")
+    let rule = try #require(weekly.rule())
+    #expect(rule.frequency == .weekly && rule.interval == 2 && rule.daysOfTheWeek?.map(\.dayOfTheWeek) == [.tuesday, .thursday])
+    #expect(Repeat(every: "day", times: 3).rule()?.recurrenceEnd?.occurrenceCount == 3)
+    #expect(Repeat(every: "month").text(locale: locale) == "Repeats every month, with no end")
+    #expect(Repeat(every: "hour").rule() == nil && Repeat(every: "week", on: [9]).rule() == nil)
+    #expect(reminderText(0) == "Reminder at the start" && reminderText(90).contains("1"))
+}

@@ -472,7 +472,8 @@ sys.exit(child.wait(timeout=5))
   const down = "\x1b[B"
   const steps = [
     ["What would you like to do?", down + "\r"],
-    ["Change access", down + "\r"],
+    // Count from the end, because Macs also offer event suggestions.
+    ["Change access", "\x1b[A\x1b[A\r"],
     ["Stop sharing your calendars with Codex?", "y\r"],
   ]
   const result = spawnSync(

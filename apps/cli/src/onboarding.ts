@@ -30,6 +30,7 @@ import {
   currentMode,
   nativeApproval,
   grantAccess,
+  keepWriting,
   publicGrant,
   type AccessMode,
   type ClientId,
@@ -39,6 +40,7 @@ import { aliasList, missingGrants, returnedCalendars } from "./missing.js"
 import { rememberCalendars } from "./seen.js"
 import { app, inventory } from "./providers.js"
 import { chooseGrants, editGrants } from "./profiles.js"
+import { forgetUnshared } from "./events.js"
 import { ClientError } from "./errors.js"
 import { assignAliases } from "./aliases.js"
 import { cli, olderInstall } from "./invocation.js"
@@ -490,6 +492,7 @@ export async function changeAccess(label: string, approve?: Approve) {
       ref: calendar.ref,
       alias: aliases[i],
       ...grantAccess(mode),
+      ...keepWriting(calendar.ref, old),
     }))
   }
   if (!grants?.length)
@@ -500,8 +503,10 @@ export async function changeAccess(label: string, approve?: Approve) {
       "whenkit setup",
     )
   // Saving fails if anything else changed the configuration in the meantime.
+  const before = profile.grants
   profile.grants = grants as typeof profile.grants
   save(config)
+  await forgetUnshared(before, profile)
   rememberCalendars(config, profile, items)
   console.error("Saved. " + title + " can now see:")
   showShared(

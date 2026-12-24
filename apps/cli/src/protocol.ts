@@ -7,7 +7,15 @@ export const origin = "http://" + host + ":" + port
 
 const instant = z.iso.datetime({ offset: true })
 const span = z.strictObject({ start: instant, end: instant })
-const metadata = { tz: z.string(), readAt: instant }
+const metadata = {
+  tz: z.string(),
+  readAt: instant,
+  ignoredAllDay: z
+    .array(span)
+    .optional()
+    .describe("All-day birthdays and holidays. They do not count as busy."),
+  notes: z.array(z.string()).optional().describe("What the user should know about this answer."),
+}
 const participant = z.strictObject({
   name: z.string().optional(),
   email: z.string().optional(),

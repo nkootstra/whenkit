@@ -43,6 +43,8 @@ export const Occurrence = Schema.Struct({
   start: Schema.Int,
   end: Schema.Int,
   blocksTime: Schema.Boolean,
+  // An all-day birthday or holiday that would otherwise block time.
+  ignored: Schema.optionalKey(Schema.Boolean),
   title: Schema.optional(Schema.String),
   location: Schema.optional(Schema.String),
   coordinates: Schema.optional(Coordinates),
@@ -71,6 +73,8 @@ const validGrants = Schema.is(Schema.Array(Grant))
 
 export class ReadError extends Schema.TaggedError<ReadError>()("ReadError", {
   code: Schema.Literals(["invalid_request", "forbidden", "coverage_incomplete", "too_large"]),
+  // The connection that could not be read, when known.
+  connection: Schema.optionalKey(Schema.String),
 }) {}
 
 export class CalendarReader extends Context.Service<

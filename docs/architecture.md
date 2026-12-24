@@ -15,8 +15,8 @@ The core checks coverage and projects an allowlist of public fields. The handler
 Implement the `CalendarReader` Effect service in a separate package. Provide its Layer at the application entry point. The core has no dependency on Apple, Node, transports or the local configuration file.
 
 1. Inventory returns a stable opaque reference, an optional account label and a calendar name. Only the owner sees these values. The client receives a random selection ID and the approved alias.
-2. Resolve references exactly. Never match by display name. Fail with `coverage_incomplete` if a reference disappears or authorization fails. The owner can relink with `agent edit`.
-3. Query a half-open interval in epoch milliseconds. Resolve recurrence, moved exceptions, cancellations and declined invitations in the provider. Mark free events and zero-duration occurrences as nonblocking. Include exclusive end dates for all-day Agenda entries.
+2. Resolve references exactly. Never match by display name. Fail with `coverage_incomplete` if a reference disappears or authorization fails. Local reads then list the calendars and report `calendar_missing` if a shared one is gone. A calendar with a matching name is only a suggestion that the owner confirms. The owner can relink with `agent edit`.
+3. Query a half-open interval in epoch milliseconds. Resolve recurrence, moved exceptions, cancellations and declined invitations in the provider. Mark free events and zero-duration occurrences as nonblocking. Also mark all-day events in EventKit birthday and subscription calendars as nonblocking, and set `ignored` so the reply can report them. Include exclusive end dates for all-day Agenda entries.
 4. Return one result per selected ID. Return an explicit empty occurrence list for a calendar with no events. Fail on partial reads. A missing result can never indicate free time.
 5. Test the provider with the same cases as the core. Keep credentials, pagination and source-specific metadata in the provider.
 
@@ -32,7 +32,7 @@ Version 1 grants refer to the Apple connection. Loading them preserves the clien
 
 Each selected feed gets a new HTTPS request with cache revalidation. There is no fallback to cached events. The transport checks DNS results and connects to one checked public address. It rejects redirects, IP literals and responses over 2 MiB. Fetch and expansion have an eight-second budget per subscription. Up to four run at a time. A worker expands up to 50,000 recurrence steps. A read can return up to 1,000 occurrences.
 
-Use a UTF-8 iCalendar 2.0 feed with VEVENT entries. Floating times and all-day dates use the time zone saved at setup. A requested display zone does not change those instants. The reader handles cancellations, moved occurrences and transparent events. It rejects range exceptions, period-valued recurrence dates and free/busy or task feeds. It cannot infer an attendee's identity or detect events omitted by a publisher. A successful response describes the supplied snapshot. It does not certify upstream synchronization.
+Use a UTF-8 iCalendar 2.0 feed with VEVENT entries. Floating times and all-day dates use the current time zone of the computer. The `tz` in `grants.json` is kept for older versions and is not read. A requested display zone does not change those instants. The reader handles cancellations, moved occurrences and transparent events. It leaves out tasks, journals and free/busy blocks, drops exact copies of an event and understands Windows time zone names. It rejects range exceptions and period-valued recurrence dates. An event it cannot read stops the query, unless its dates are at least two days outside the window and it does not repeat. It treats an invitation as declined only if the feed is named after the address that declined. Otherwise it cannot infer an attendee's identity. It cannot detect events omitted by a publisher. A successful response describes the supplied snapshot. It does not certify upstream synchronization.
 
 ## Local transport and access
 
@@ -66,3 +66,5 @@ With `--client`, the profile also records which client was configured. Whenkit c
 Legacy bearer tokens still require the local service.
 
 Neither terminal detection nor file modes isolate processes running as the same user. The profile name is a caller-supplied label. Only connect trusted local clients this way. For untrusted tools, isolate the processes and expose only a scoped interface.
+
+`seen.json` holds truncated digests of the calendars that existed when the owner last chose access for each profile. Local reads and `doctor` compare it with the current list to report new calendars. It is separate from `grants.json` because older versions reject unknown settings. Losing it only resets the starting point.

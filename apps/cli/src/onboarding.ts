@@ -3,8 +3,24 @@ import { parseArgs } from "node:util"
 import { belongsTo, type Calendar, type Grant } from "@whenkit/core"
 import { launch } from "@whenkit/eventkit"
 import { z } from "zod"
-import { apple, digest, newOrExisting, removeProfile, save, saveAgent } from "./grants.js"
-import { addToClient, checkClient, clientCommand, clientTitle, serverCommand } from "./clients.js"
+import {
+  apple,
+  digest,
+  newOrExisting,
+  removeProfile,
+  save,
+  saveAgent,
+  credentialPath,
+} from "./grants.js"
+import {
+  addToClient,
+  checkClient,
+  clientCommand,
+  clientTitle,
+  clientState,
+  repairClient,
+  serverCommand,
+} from "./clients.js"
 import {
   accessChoice,
   accessLabel,
@@ -19,8 +35,10 @@ import {
   type ClientId,
 } from "./access.js"
 import { displayCalendar, text } from "./render.js"
+import { aliasList, missingGrants, returnedCalendars } from "./missing.js"
+import { rememberCalendars } from "./seen.js"
 import { app, inventory } from "./providers.js"
-import { chooseGrants } from "./profiles.js"
+import { chooseGrants, editGrants } from "./profiles.js"
 import { ClientError } from "./errors.js"
 import { assignAliases } from "./aliases.js"
 import { cli, olderInstall } from "./invocation.js"
@@ -320,6 +338,7 @@ export async function requestAccess(args: string[], approve: Approve = nativeCon
       throw error
     }
   }
+  if (!input.calendar) rememberCalendars(config, config.profiles.at(-1)!, items)
   return {
     outcome: "granted",
     name: input.label,
@@ -430,10 +449,23 @@ export async function changeAccess(label: string, approve?: Approve) {
     throw new ClientError("Unknown agent.", 2, "invalid_profile", "whenkit setup")
   const title = clientTitle(profile.client)
   const items = await inventory(config)
-  const previous = items.map((c) => profile.grants.find((g) => g.ref === c.ref))
+  const returned = returnedCalendars(items, profile.grants)
+  const again = new Map([...returned].map(([g, c]) => [c.ref, g]))
+  const previous = items.map((c) => profile.grants.find((g) => g.ref === c.ref) ?? again.get(c.ref))
+  const gone = missingGrants(profile.grants, items).filter((g) => !returned.has(g))
   let grants: Grant[] | undefined
-  if (!approve && !nativeApproval) grants = await chooseGrants(items, profile.grants, label)
+  if (!approve && !nativeApproval) grants = await editGrants(items, profile.grants, label)
   else {
+    if (gone.length)
+      console.error(
+        "Whenkit can no longer find " +
+          aliasList(gone) +
+          ". Saving removes it from the list. If its events moved, tick the new calendar.",
+      )
+    if (returned.size)
+      console.error(
+        "Found " + aliasList([...returned.keys()]) + " again. Check the ticks, then save.",
+      )
     if (!approve) console.error("Choose what " + title + " can see in the Whenkit window.")
     const choices = await (approve ?? nativeConsent)(
       {
@@ -470,6 +502,7 @@ export async function changeAccess(label: string, approve?: Approve) {
   // Saving fails if anything else changed the configuration in the meantime.
   profile.grants = grants as typeof profile.grants
   save(config)
+  rememberCalendars(config, profile, items)
   console.error("Saved. " + title + " can now see:")
   showShared(
     grants.map((g) => ({
@@ -477,5 +510,25 @@ export async function changeAccess(label: string, approve?: Approve) {
       access: accessMode(g),
     })),
   )
+  if (profile.credential) {
+    const file = credentialPath(profile.credential)
+    const state = await clientState(profile.client, file)
+    // Someone may have removed the entry on purpose, so only setup adds it back.
+    if (state === "missing")
+      console.error(
+        title + " has no whenkit entry. To add it, run " + cli + " setup and choose " + title + ".",
+      )
+    else
+      await repairConnection(profile.client, file).catch(() =>
+        console.error("Access is saved, but the whenkit entry in " + title + " needs an update."),
+      )
+  }
   return 0
+}
+
+export async function repairConnection(client: ClientId, file: string) {
+  if (await repairClient(client, file))
+    console.error(
+      "Updated the Whenkit connection. Start a new " + clientTitle(client) + " session to use it.",
+    )
 }

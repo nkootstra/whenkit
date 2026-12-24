@@ -173,7 +173,7 @@ test("failed enrollment leaves no credential or profile when another writer hold
     requestAccess(["mcp", "install", "blocked", "--request"], async ({ access }) => [
       { index: 0, access },
     ]),
-    { code: "EEXIST" },
+    { code: "settings_busy" },
   )
   assert.deepEqual(readdirSync(dir), files)
   assert.deepEqual(readFileSync(join(dir, "grants.json")), before)
@@ -190,7 +190,7 @@ test("an invalid grants file blocks setup without disclosing or replacing its co
   const result = run(["mcp", "install", "planner", "--request"], { HOME: home })
   assert.equal(result.status, 4)
   assert.equal(result.stdout, "")
-  assert.equal(JSON.parse(result.stderr).error.code, "unavailable")
+  assert.equal(JSON.parse(result.stderr).error.code, "damaged_settings")
   assert.doesNotMatch(result.stderr, /sensitive-calendar/)
   assert.equal(readFileSync(file, "utf8"), contents)
   assert.deepEqual(readdirSync(dir), ["grants.json"])

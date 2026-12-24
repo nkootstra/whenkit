@@ -2,9 +2,9 @@ import type { Calendar, Grant } from "@whenkit/core"
 import type { AccessMode } from "./access.js"
 import { text } from "./render.js"
 
-const generic = /^Calendar( \d+)?$/
+export const generic = /^Calendar( \d+)?$/
 
-function realNames({ name, account }: Calendar) {
+export function realNames({ name, account }: Calendar) {
   const short = text(name).trim().slice(0, 64)
   const group = text(account?.split(" / ").at(-1) ?? "").trim()
   // Accounts can be named after an email address, which the owner did not agree to share.

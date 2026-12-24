@@ -18,6 +18,7 @@ struct Occurrence: Encodable {
     let title: String?
     let location: String?
     let coordinates: Position?
+    var ignored: Bool?
 
     init(start: Int64, end: Int64, blocksTime: Bool, agenda: Bool, locations: Bool,
          title: @autoclosure () -> String?, location: @autoclosure () -> String?,
@@ -80,10 +81,14 @@ private func position(_ event: EKEvent) -> Position? {
     return Position(latitude: point.latitude, longitude: point.longitude)
 }
 
+func background(_ type: EKCalendarType) -> Bool { type == .birthday || type == .subscription }
+
 private func query(_ request: Request, store: EKEventStore, access: () -> String) -> Response {
     let id = request.id
     guard request.v == 1, access() == "fullAccess" else { return Response(id: id, status: "denied") }
     store.reset()
+    // The companion can stay open while its owner travels.
+    NSTimeZone.resetSystemTimeZone()
     let calendars = store.calendars(for: .event)
     if request.op == "inventory" {
         return Response(id: id, calendars: calendars.map {
@@ -124,14 +129,18 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
                end == dayEnd.addingTimeInterval(-1) {
                 end = dayEnd
             }
-            let blocks = event.availability != .free && end > start
-            if !selection.agenda && !blocks { continue }
+            let occupies = event.availability != .free && end > start
+            // Birthdays and holidays fill a day without keeping anyone busy. The reply says so.
+            let ignored = occupies && event.isAllDay && background(calendar.type)
+            let blocks = occupies && !ignored
+            if !selection.agenda && !occupies { continue }
             guard count < 1000 else { return Response(id: id, status: "too_large") }
             var item = Occurrence(start: Int64((start.timeIntervalSince1970 * 1000).rounded()),
                                   end: Int64((end.timeIntervalSince1970 * 1000).rounded()),
                                   blocksTime: blocks, agenda: selection.agenda, locations: selection.locations,
                                   title: event.title, location: event.location ?? event.structuredLocation?.title,
                                   coordinates: position(event))
+            if ignored { item.ignored = true }
             if selection.agenda && selection.locations && selection.details == true {
                 item.details = EventDetails(event)
             }

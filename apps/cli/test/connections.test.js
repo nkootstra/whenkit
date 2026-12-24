@@ -1,6 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, statSync } from "node:fs"
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -55,4 +63,16 @@ test("link-only configuration keeps secrets out of grants and owner listings", a
   assert.equal(result.status, 0)
   assert.match(result.stdout, /Team/)
   assert.doesNotMatch(readFileSync(file, "utf8") + result.stdout + result.stderr, /SECRET/)
+})
+test("replacing a link leaves one private file with only the new link", async () => {
+  const { saveSecret, replaceSecret, readSecret } = await import("../.test-dist/grants.js")
+  const id = randomUUID()
+  saveSecret(id, "https://example.com/OLD.ics")
+  replaceSecret(id, "https://example.com/NEW.ics")
+  assert.equal(readSecret(id), "https://example.com/NEW.ics")
+  assert.equal(statSync(join(dir, id + ".url")).mode & 0o777, 0o600)
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.startsWith(id)),
+    [id + ".url"],
+  )
 })

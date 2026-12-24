@@ -11,19 +11,31 @@ import * as Prompt from "effect/cli/Prompt"
 import { run } from "./run.js"
 import {
   apple,
+  credentialPath,
   type Config,
   newOrExisting,
   save,
   readSecret,
+  replaceSecret,
   saveSecret,
   secretFile,
 } from "./grants.js"
+import { aliasList, editCommand, linkCommand, listCalendars, missingGrants } from "./missing.js"
+import { newCalendars } from "./seen.js"
+import { localZone } from "./zone.js"
 import { text } from "./render.js"
 import { ClientError } from "./errors.js"
 import { ask, choose, confirm, question } from "./prompt.js"
-import { clientFor, clientTitle, installedClients } from "./clients.js"
+import {
+  clientFor,
+  clientState,
+  clientStates,
+  clientTitle,
+  installedClients,
+  repairable,
+} from "./clients.js"
 import { cli } from "./invocation.js"
-import { changeAccess, connectClient } from "./onboarding.js"
+import { changeAccess, connectClient, repairConnection } from "./onboarding.js"
 import { revokeProfile } from "./profiles.js"
 import { accessChoice, accessMode, clientIds, type ClientId } from "./access.js"
 
@@ -104,7 +116,9 @@ export async function connectionCommand(args: string[], interactive: boolean, js
     config.connections.push(apple)
     save(config)
   } else if (cmd === "connect" && kind === "ical" && args.length === 3) {
+    const before = config.connections.length
     await addSubscription(config, name)
+    if (config.connections.length === before) return 0
   } else if (cmd === "disconnect" && args.length === 2) {
     const found = config.connections.find((c) => c.id === kind)
     if (!found) throw new ClientError("Unknown connection.", 2)
@@ -147,7 +161,7 @@ export async function doctor(config: Config, json: boolean) {
     } else {
       let available = true
       try {
-        await checkFeed(readSecret(c.id), config.tz)
+        await checkFeed(readSecret(c.id), localZone())
       } catch {
         available = false
         code = 4
@@ -155,9 +169,63 @@ export async function doctor(config: Config, json: boolean) {
       if (!json)
         console.error(
           text(c.name),
-          available ? "subscription available." : "subscription unavailable.",
+          available
+            ? "subscription available."
+            : "subscription unavailable.\n  Link changed? Run " +
+                linkCommand(c.name).replace(/^whenkit/, cli) +
+                " to replace it.",
         )
       checks.push({ provider: c.provider, available })
+    }
+  }
+  const missing = []
+  const added = []
+  const agents = []
+  const say = (message: string) => json || console.error(message)
+  const items = config.connections.length ? await listCalendars(config) : undefined
+  for (const profile of config.profiles) {
+    const { label, client, credential } = profile
+    const edit = editCommand(label).replace(/^whenkit/, cli)
+    const gone = items ? missingGrants(profile.grants, items) : []
+    if (gone.length) {
+      code = 4
+      missing.push({ profile: label, calendars: gone.map((g) => g.alias) })
+      say(
+        "Cannot find " +
+          aliasList(gone) +
+          ", so reads for " +
+          text(label) +
+          " fail.\n  Removed or merged? Run " +
+          edit +
+          " and save.\n  Otherwise, turn its account back on in System Settings → Internet Accounts.",
+      )
+    }
+    const count = items ? newCalendars(config, profile, items).length : 0
+    if (count) {
+      added.push({ profile: label, count })
+      say(
+        (count === 1 ? "1 new calendar is" : count + " new calendars are") +
+          " not shared with " +
+          text(label) +
+          ". To share, run " +
+          edit +
+          ".",
+      )
+    }
+    if (client && credential) {
+      const status = await clientState(client, credentialPath(credential))
+      agents.push({ profile: label, client, status })
+      if (repairable(status)) {
+        code = 4
+        say(
+          clientTitle(client) +
+            ": " +
+            clientStates[status] +
+            ". Run " +
+            cli +
+            " setup and choose it to fix this.",
+        )
+      }
     }
   }
   if (json)
@@ -165,6 +233,9 @@ export async function doctor(config: Config, json: boolean) {
       JSON.stringify({
         connected: checks.length > 0,
         checks,
+        missing,
+        added,
+        agents,
         healthy: checks.length > 0 && code === 0,
         paused: config.paused,
       }),
@@ -186,10 +257,16 @@ async function addSubscription(config: Config, name: string) {
       "invalid_name",
       "whenkit setup",
     )
-  if (config.connections.some((c) => c.name === name.trim()))
-    throw new ClientError("Choose a different connection name.", 2)
+  const existing = config.connections.find((c) => c.name === name.trim())
+  if (existing?.provider === "ical") {
+    if (!(await confirm(text(existing.name) + " already exists. Replace its link?")))
+      throw new ClientError("No changes saved.", 2, "cancelled", "whenkit connections")
+    await replaceLink(config, existing)
+    return existing.id
+  }
+  if (existing) throw new ClientError("Choose a different connection name.", 2)
   const url = await secretPrompt()
-  await checkFeed(url, config.tz)
+  await checkFeed(url, localZone())
   const id = randomUUID()
   config.connections.push({ provider: "ical", id, name: name.trim() })
   saveSecret(id, url)
@@ -201,6 +278,30 @@ async function addSubscription(config: Config, name: string) {
   }
 
   return id
+}
+
+// Keeps the connection, so every profile keeps its access.
+async function replaceLink(config: Config, connection: Config["connections"][number]) {
+  console.error("Create a new link with your calendar provider and turn off the old one there.")
+  const url = await secretPrompt()
+  let current: string | undefined
+  try {
+    current = readSecret(connection.id)
+  } catch {
+    /* A lost link can still be replaced. */
+  }
+  if (url === current)
+    throw new ClientError(
+      "That is the link Whenkit already uses. Nothing was changed.",
+      2,
+      "same_link",
+      linkCommand(connection.name),
+    )
+  await checkFeed(url, localZone())
+  replaceSecret(connection.id, url)
+  console.error(
+    "Replaced the link for " + text(connection.name) + ". What each agent can see stays the same.",
+  )
 }
 
 const setupLabels = {
@@ -281,16 +382,26 @@ export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
       }
       return { exit: await connectClient(choice.id) }
     }
+    const { client, credential } = choice.profile
+    const file = client && credential ? credentialPath(credential) : undefined
+    const state = file ? await clientState(choice.id, file) : "connected"
     const next = await choose(
       Prompt.Select({
         message: choice.title,
         choices: [
+          ...(repairable(state)
+            ? [{ title: "Fix connection (" + clientStates[state] + ")", value: "repair" }]
+            : []),
           { title: "Change access", value: "change" },
           { title: "Disconnect", value: "disconnect" },
           { title: "Back", value: "back" },
         ],
       }),
     )
+    if (next === "repair" && file) {
+      await repairConnection(choice.id, file)
+      return { exit: 0 }
+    }
     if (next === "change") return { exit: await changeAccess(choice.profile.label) }
     if (next === "disconnect") return { exit: await revokeProfile(config, choice.profile.label) }
   }
@@ -324,14 +435,16 @@ async function calendarMenu(
       case "ical": {
         const name = await ask("Name this subscription (for example, Holidays):")
         if (!name) continue
+        const before = config.connections.length
         const id = await addSubscription(config, name)
+        if (config.connections.length === before) return { exit: 0 }
         console.error("Subscription connected. Restart any running Whenkit service.")
         return config.profiles.some((p) => p.label === "personal") ? { subscription: id } : {}
       }
       case "manage": {
         const connection = await choose(
           Prompt.Select({
-            message: "Which connection do you want to disconnect?",
+            message: "Which connection do you want to change?",
             choices: [
               { title: "Back", value: null },
               ...config.connections.map((c) => ({
@@ -342,6 +455,23 @@ async function calendarMenu(
           }),
         )
         if (!connection) continue
+        if (connection.provider === "ical") {
+          const next = await choose(
+            Prompt.Select({
+              message: text(connection.name),
+              choices: [
+                { title: "Replace link", value: "replace" },
+                { title: "Disconnect", value: "disconnect" },
+                { title: "Back", value: "back" },
+              ],
+            }),
+          )
+          if (next === "back") continue
+          if (next === "replace") {
+            await replaceLink(config, connection)
+            return { exit: 0 }
+          }
+        }
         return { exit: await connectionCommand(["disconnect", connection.id], true) }
       }
     }

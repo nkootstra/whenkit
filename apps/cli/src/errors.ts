@@ -6,6 +6,8 @@ export class ClientError extends Error {
     readonly exit: number,
     readonly code = exit === 2 ? "invalid_arguments" : exit === 3 ? "access_denied" : "unavailable",
     readonly suggestion = exit === 2 ? "whenkit --help" : "whenkit doctor",
+    // What an agent gets instead, when the owner has to do something.
+    readonly forAgent?: string,
   ) {
     super(message)
   }
@@ -25,8 +27,16 @@ export function report(error: unknown, json: boolean) {
     error instanceof ClientError
       ? error
       : new ClientError("Whenkit unavailable. Availability unknown.", 4)
-  const { message, code } = failure
-  const suggestion = failure.suggestion.replace(/^whenkit /, cli + " ")
+  const { code } = failure
+  // A client's credential selects its wording too. The owner's can hold names it may not see.
+  const scoped =
+    process.env.WHENKIT_TOKEN_FILE !== undefined || process.env.WHENKIT_TOKEN !== undefined
+  const forAgent = scoped ? failure.forAgent : undefined
+  const message = forAgent ?? failure.message
+  const suggestion = (forAgent ? "whenkit doctor" : failure.suggestion).replace(
+    /^whenkit /,
+    cli + " ",
+  )
   console.error(
     json
       ? JSON.stringify({ error: { code, message, suggestion } })

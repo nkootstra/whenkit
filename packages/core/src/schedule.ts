@@ -21,6 +21,7 @@ export function project(
   const span = ({ start, end }: Span) => ({ start: format(start), end: format(end) })
   const byId = new Map(grants.map((g) => [g.id, g]))
   const merged: Span[] = []
+  const ignored: Span[] = []
   const events = []
   for (const item of records.toSorted(
     (a, b) => a.start - b.start || a.end - b.end || a.calendarId.localeCompare(b.calendarId),
@@ -38,6 +39,11 @@ export function project(
     }
     const { start, end } = item
     if (start >= to || (start === end ? start < from : end <= from)) continue
+    if (item.ignored && end > start) {
+      const last = ignored.at(-1)
+      if (last && last.end >= start) last.end = Math.max(last.end, end)
+      else ignored.push({ start, end })
+    }
     const agenda = route === "events" && grant.access === "agenda"
     if (agenda) {
       if (item.title === undefined) throw Error("Incomplete agenda")
@@ -72,7 +78,11 @@ export function project(
       else merged.push({ start: left, end: right })
     }
   }
-  const base = { tz, readAt: new Date(now).toISOString() }
+  const base = {
+    tz,
+    readAt: new Date(now).toISOString(),
+    ...(ignored.length ? { ignoredAllDay: ignored.map(span) } : {}),
+  }
   if (route === "events") return { ...base, events, busyOnly: merged.map(span) }
   if (route === "busy") return { ...base, busy: merged.map(span) }
   const free = []

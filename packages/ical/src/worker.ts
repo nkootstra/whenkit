@@ -4,6 +4,7 @@ import { Temporal } from "@js-temporal/polyfill"
 import type { Occurrence } from "@whenkit/core"
 import { maxBytes } from "./transport.js"
 import type { Job } from "./index.js"
+import { zoneName } from "./zones.js"
 
 const roles = new Map([
   ["req-participant", "required"],
@@ -52,28 +53,57 @@ function expand({ text, zone, window, selection }: Job) {
   if (
     calendar.name !== "vcalendar" ||
     calendar.getFirstPropertyValue("version") !== "2.0" ||
-    !["PUBLISH", ""].includes(
-      String(calendar.getFirstPropertyValue("method") ?? "").toUpperCase(),
-    ) ||
-    calendar.getAllSubcomponents().some((c) => !["vevent", "vtimezone"].includes(c.name))
+    !["PUBLISH", ""].includes(String(calendar.getFirstPropertyValue("method") ?? "").toUpperCase())
   )
     throw Error()
-  const events = calendar.getAllSubcomponents("vevent")
-  if (events.length !== (text.match(/^END:VEVENT[ \t]*\r?$/gim)?.length ?? 0)) throw Error()
+  // Tasks, journals and free/busy blocks are not events, so they are left out.
+  const found = calendar.getAllSubcomponents("vevent")
+  if (found.length !== (text.match(/^END:VEVENT[ \t]*\r?$/gim)?.length ?? 0)) throw Error()
   if (
-    events.length !== (text.match(/^BEGIN:VEVENT\s*$/gim)?.length ?? 0) ||
+    found.length !== (text.match(/^BEGIN:VEVENT\s*$/gim)?.length ?? 0) ||
     !/^END:VCALENDAR\s*$/i.test(text.trim().split(/\r?\n/).at(-1) ?? "")
   )
     throw Error()
   const output: Occurrence[] = []
   const exceptions = new Set<string>()
-  const masters = new Set<string>()
+  // Some publishers repeat an event word for word. Copies that differ all stay, so none is lost.
+  const copies = new Set<string>()
+  const events: ICAL.Component[] = []
   function instant(t: ICAL.Time, property: ICAL.Property) {
     if (t.zone.tzid === "UTC" || t.zone.component) return t.toUnixTime() * 1000
-    const tz = String(property.getFirstParameter("tzid") || zone)
+    const tz = zoneName(String(property.getFirstParameter("tzid") || zone))
     return Temporal.PlainDateTime.from(t.toString()).toZonedDateTime(tz).epochMilliseconds
   }
-  for (const c of events) {
+  // An unreadable event only matters if it could fall in the window. Two days cover any time zone.
+  function outside(c: ICAL.Component) {
+    const margin = 2 * 86400000
+    const dates = (name: string) =>
+      c.getAllProperties(name).flatMap((p) =>
+        p
+          .toJSON()
+          .slice(3)
+          .map((raw: unknown) => {
+            const value = String(raw).replace(/Z$/, "")
+            return Temporal.PlainDateTime.from(value).toZonedDateTime("UTC").epochMilliseconds
+          }),
+      )
+    try {
+      const starts = dates("dtstart")
+      if (!starts.length) return false
+      const repeats = ["rrule", "rdate", "recurrence-id"].some((name) => c.hasProperty(name))
+      const ends = dates("dtend")
+      if (repeats) return false
+      if (Math.min(...starts, ...ends) > window.to + margin) return true
+      return (
+        ends.length > 0 &&
+        !c.hasProperty("duration") &&
+        Math.max(...starts, ...ends) < window.from - margin
+      )
+    } catch {
+      return false
+    }
+  }
+  function check(c: ICAL.Component) {
     if (
       ["uid", "dtstart", "dtend", "duration", "rrule", "recurrence-id", "status", "transp"].some(
         (key) => c.getAllProperties(key).length > 1,
@@ -88,36 +118,53 @@ function expand({ text, zone, window, selection }: Job) {
     }
     const uid = c.getFirstPropertyValue("uid")
     if (!uid) throw Error()
+    const cancelled = String(c.getFirstPropertyValue("status")).toUpperCase() === "CANCELLED"
     const rid = c.getFirstProperty("recurrence-id")
-    if (rid) {
-      if (rid.getFirstParameter("range") || c.hasProperty("rrule")) throw Error()
-      const key = JSON.stringify([
-        uid,
-        instant(new ICAL.Event(c, { exceptions: [] }).recurrenceId, rid),
-      ])
-      if (exceptions.has(key)) throw Error()
-      exceptions.add(key)
-    } else {
-      if (masters.has(String(uid))) throw Error()
-      masters.add(String(uid))
+    const moved = rid ? instant(new ICAL.Event(c, { exceptions: [] }).recurrenceId, rid) : undefined
+    if (rid && (rid.getFirstParameter("range") || c.hasProperty("rrule"))) throw Error()
+    if (!cancelled) {
+      const prop = c.getFirstProperty("dtstart")
+      if (
+        !prop ||
+        !["date", "date-time"].includes(prop.type) ||
+        c.getAllProperties("rdate").some((p) => p.type === "period")
+      )
+        throw Error()
+      const event = new ICAL.Event(c, { exceptions: [] })
+      if (
+        instant(event.endDate, c.getFirstProperty("dtend") ?? prop) < instant(event.startDate, prop)
+      )
+        throw Error()
     }
+    if (moved !== undefined) exceptions.add(JSON.stringify([uid, moved]))
   }
+  for (const c of found) {
+    const copy = c.toString()
+    if (copies.has(copy)) continue
+    copies.add(copy)
+    try {
+      check(c)
+    } catch (error) {
+      if (outside(c)) continue
+      throw error
+    }
+    events.push(c)
+  }
+  const owner = String(calendar.getFirstPropertyValue("x-wr-calname") ?? "").toLowerCase()
+  // Google names a personal calendar after its owner's address. Otherwise nobody is known.
+  const declined = (c: ICAL.Component) =>
+    /^\S+@\S+$/.test(owner) &&
+    c.getAllProperties("attendee").some((p) => {
+      const { email, status } = participant(p)
+      return email?.toLowerCase() === owner && status === "declined"
+    })
   let steps = 0
   let bytes = 0
   for (const c of events) {
     if (String(c.getFirstPropertyValue("status")).toUpperCase() === "CANCELLED") continue
-    const prop = c.getFirstProperty("dtstart")
-    if (
-      !prop ||
-      !["date", "date-time"].includes(prop.type) ||
-      c.getAllProperties("rdate").some((p) => p.type === "period")
-    )
-      throw Error()
+    if (declined(c)) continue
+    const prop = c.getFirstProperty("dtstart")!
     const event = new ICAL.Event(c, { exceptions: [] })
-    if (
-      instant(event.endDate, c.getFirstProperty("dtend") ?? prop) < instant(event.startDate, prop)
-    )
-      throw Error()
     const details =
       selection.agenda && selection.locations && selection.details ? detailsFor(c) : undefined
     const iterator = event.isRecurring() ? event.iterator() : undefined

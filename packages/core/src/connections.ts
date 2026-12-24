@@ -68,12 +68,14 @@ export function combine(sources: readonly Source[]) {
           }
           const batches = yield* Effect.forEach(
             groups,
-            ([{ reader }, group]) =>
+            ([{ source, reader }, group]) =>
               Effect.gen(function* () {
                 const results = yield* reader.query(window, group)
                 if (!hasCoverage(results, group)) return yield* incomplete()
                 return results
-              }),
+              }).pipe(
+                Effect.mapError(({ code }) => new ReadError({ code, connection: source.id })),
+              ),
             { concurrency: 4 },
           )
           return batches.flat()

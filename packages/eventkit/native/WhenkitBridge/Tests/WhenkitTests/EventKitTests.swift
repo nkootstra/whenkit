@@ -9,6 +9,19 @@ private final class TestSource: EKSource {
 }
 
 // Keep EventKit objects in memory. Never enumerate or save to the system store.
+// EventKit sets a calendar's type itself, so tests swap the class. These add no storage.
+private final class BirthdayCalendar: EKCalendar {
+    override var type: EKCalendarType { .birthday }
+}
+
+private final class SubscribedCalendar: EKCalendar {
+    override var type: EKCalendarType { .subscription }
+}
+
+private final class AccountCalendar: EKCalendar {
+    override var type: EKCalendarType { .calDAV }
+}
+
 private final class TestStore: EKEventStore {
     lazy var work: EKCalendar = {
         let calendar = EKCalendar(for: .event, eventStore: self)
@@ -289,4 +302,22 @@ private final class TestStore: EKEventStore {
     #expect(probe.status == "incomplete")
     #expect(probe.counts == nil)
     #expect(store.reads == 0)
+}
+
+@Test func allDayEventsInBirthdayAndSubscribedCalendarsDoNotBlockTime() throws {
+    for (kind, ignored) in [(BirthdayCalendar.self as AnyClass, true), (SubscribedCalendar.self, true), (AccountCalendar.self, false)] {
+        let store = TestStore()
+        object_setClass(store.work, kind)
+        store.addMeeting()
+        store.items[0].isAllDay = true
+        store.items[0].endDate = Date(timeIntervalSince1970: 86400)
+        let results = try #require(try store.reply(agenda: false)["results"] as? [NSDictionary])
+        let event = try #require((results[0]["occurrences"] as? [NSDictionary])?.first)
+        #expect(event["blocksTime"] as? Bool == !ignored)
+        #expect(event["ignored"] as? Bool == (ignored ? true : nil))
+        // A timed event in the same calendar still counts.
+        store.items[0].isAllDay = false
+        let timed = try #require(try store.reply(agenda: false)["results"] as? [NSDictionary])
+        #expect((timed[0]["occurrences"] as? [NSDictionary])?.first?["blocksTime"] as? Bool == true)
+    }
 }

@@ -120,6 +120,13 @@ Run `npx whenkit status` to check setup. Run `npx whenkit doctor` to check calen
 | Apple Calendar access is denied | Open **System Settings → Privacy & Security → Calendars**. Allow **Whenkit**, then run `npx whenkit setup` again. |
 | `Cannot verify subscription.` | Use the direct calendar feed link. Check that the host is publicly reachable over HTTPS on port 443 without redirects. Whenkit converts `webcal://` to HTTPS. See [connections](apps/cli/README.md#connections). |
 | `Set WHENKIT_TOKEN for this client.` | For personal access, run directly in a terminal without pipes or redirects. Leave `WHENKIT_TOKEN` and `WHENKIT_TOKEN_FILE` unset. For automation, use a [scoped credential](apps/cli/README.md#manual-setup-for-scripts-and-agents). |
+| `Whenkit can no longer find …` | A shared calendar was removed or merged into another, or its account is off. Run the command shown to pick the calendar that has its events now, or to drop it. To keep it, turn the account back on in **System Settings → Internet Accounts**. |
+| A birthday or holiday made a day look busy | Whenkit 0.2.2 and later ignore all-day events in Birthdays and in calendars you subscribe to in Apple Calendar. Your own all-day events still count. |
+| `Claude Code (cannot start)` or `(older version)` in `whenkit agent list` | Run `npx whenkit@latest setup`, choose the agent and then **Fix connection**. Its access stays the same. |
+| `Other users of this computer can open ~/.whenkit` | A restored backup can cause this. Run `chmod -R go-rwx ~/.whenkit`. |
+| `The Whenkit settings are damaged` | Restore `~/.whenkit` from a backup. Otherwise, run the command shown to move the file away and set Whenkit up again. |
+| `Cannot read “…”.` for a subscription | Check your network. If the link changed, run the command shown to replace it. |
+| A subscription link leaked or changed | Turn off the old link with your calendar provider. Run `npx whenkit connect ical NAME` with the existing name and paste the new link. Agents keep their access. |
 | `Calendar read failed. Availability unknown.` | Run `npx whenkit doctor`. Restore access to the failed source and repeat the query before you assume the time is free. |
 
 ## Remove Whenkit

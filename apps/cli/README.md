@@ -83,6 +83,14 @@ For subscriptions, paste the link at the hidden prompt. Use a public HTTPS endpo
 
 Each time query fetches the selected feeds again. The server sees these requests. A read covers only events the publisher includes. Check the date range before relying on a feed. The `readAt` field shows when Whenkit finished reading. The publisher can still have old data.
 
+All-day events in Birthdays and in calendars you subscribe to in Apple Calendar do not count as busy. Results list them under `ignoredAllDay`. This includes a team vacation calendar if you subscribe to it in Apple Calendar. All-day events in your other calendars, and in links you add to Whenkit, count unless they are marked as free.
+
+If you add a calendar later, no agent can see it until you share it. Whenkit tells the agent that a calendar is missing, without its name, and `whenkit doctor` tells you. Opening the list and saving stops the note, whether you share the calendar or not.
+
+If a private link leaks, turn it off with your calendar provider and create a new one. Then run `whenkit connect ical NAME` with the name you already use and paste the new link. Every agent keeps its access, and Whenkit no longer keeps the old link. You can also choose the subscription under **Manage existing connections** in setup.
+
+If you remove a calendar or merge it into another, reads that include it fail until you run `whenkit agent edit NAME`. In the terminal, Whenkit asks which calendar has the events now, keeps the same access level and leaves your other calendars alone. For Claude Code and Codex on Apple Silicon, tick the new calendar in the approval window.
+
 After adding a source, run `whenkit setup` to select calendars. To remove a connection, first edit or revoke the profiles that use it. Then run `whenkit disconnect ID`. Removing Apple Calendar leaves macOS permissions unchanged. Restart any running service after connection changes.
 
 ## Add Whenkit to Claude Code or Codex
@@ -110,7 +118,7 @@ On Linux and Intel Macs, run the same command in a terminal without `--json`. Wh
 
 After you approve, Whenkit runs the client's own `mcp add` command for your user account and checks the result. If the client does not accept the entry, Whenkit removes the new profile and its credential.
 
-Whenkit stops before asking for approval if the client already has a `whenkit` server. The exception is an entry that starts Whenkit without a credential. Setup replaces it with a connected one. Each client holds one, so revoke the old profile first. `whenkit agent list` shows each client as connected, missing or changed, with the access for each calendar. `whenkit agent revoke claude` removes the profile and its entry. If you changed the entry to use another credential, Whenkit leaves it alone.
+Whenkit stops before asking for approval if the client already has a `whenkit` server. The exception is an entry that starts Whenkit without a credential. Setup replaces it with a connected one. Each client holds one, so revoke the old profile first. `whenkit agent list` shows the state of each connection and the access for each calendar. An entry cannot start if you removed the Node.js version or global install it uses. An entry made through `npx` stays on its version. Choose the agent in `whenkit setup` to fix either one. Its credential and access stay the same. `whenkit agent revoke claude` removes the profile and its entry. If you changed the entry to use another credential, Whenkit leaves it alone.
 
 Profiles added with `--client` need this version or later. An older Whenkit cannot read a configuration that contains one.
 

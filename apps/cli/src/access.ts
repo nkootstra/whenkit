@@ -37,9 +37,22 @@ export function accessMode(
         ? "busy"
         : "titles"
 }
+// Changing what an agent can see leaves what it may add alone.
+// The approval to skip the window is for one exact calendar.
+export const keepWriting = (ref: string, old?: Grant) => ({
+  ...(old?.write ? { write: true } : {}),
+  ...(old?.silent && old.ref === ref ? { silent: true } : {}),
+})
 export function publicGrant(grant: Grant) {
-  const { id, alias, locations, details } = grant
-  return { id, alias, access: accessMode(grant), locations, ...(details ? { details: true } : {}) }
+  const { id, alias, locations, details, write } = grant
+  return {
+    id,
+    alias,
+    access: accessMode(grant),
+    locations,
+    ...(details ? { details: true } : {}),
+    ...(write ? { addEvents: true } : {}),
+  }
 }
 
 export function accessChoice(value: AccessMode | null) {

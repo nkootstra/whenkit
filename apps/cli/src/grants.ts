@@ -227,7 +227,7 @@ export function saveAgent(
 }
 
 // Saving takes milliseconds. A lock that stays was left by a crash.
-function acquire(lock: string) {
+export function acquire(lock: string) {
   const held = lstatSync(lock, { throwIfNoEntry: false })
   if (held && Date.now() - held.mtimeMs > 30_000) rmdirSync(lock)
   try {

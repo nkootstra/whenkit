@@ -1,3 +1,4 @@
+import { addedCommand, addingMode, agentEvents } from "./events.js"
 import { nativeApproval } from "./access.js"
 import { connectionCommand, doctor, setupChoices, setupMenu } from "./connections.js"
 import { runWithProviders } from "./providers.js"
@@ -86,7 +87,11 @@ export async function execute(args: string[], plain: string[], json: boolean) {
   }
   if (cmd === "mcp" && action !== "install") {
     if (args.length !== 1) throw invalidOptions(cmd)
-    await (await import("./mcp.js")).mcp(scoped ? fetch : notConnected)
+    const { mcp } = await import("./mcp.js")
+    await mcp(
+      scoped ? fetch : notConnected,
+      file !== undefined && addingMode(file) !== "off" ? agentEvents(file) : undefined,
+    )
     return 0
   }
   if (scoped)
@@ -128,6 +133,7 @@ export async function execute(args: string[], plain: string[], json: boolean) {
     console.log(readable ? describeAccess(result) : JSON.stringify(result))
     return 0
   }
+  if (cmd === "added") return addedCommand(plain, json, interactive)
   if (cmd === "agent" && (action === "list" || action === "inspect"))
     return inspectProfiles(plain, json, interactive)
   if (cmd === "connections" && plain.length === 1)

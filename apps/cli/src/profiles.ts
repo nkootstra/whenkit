@@ -26,10 +26,12 @@ import {
   accessChoice,
   accessLabel,
   grantAccess,
+  keepWriting,
   publicGrant,
 } from "./access.js"
 import { displayCalendar, text } from "./render.js"
 import { nextAlias } from "./aliases.js"
+import { forgetSilent, forgetUnshared } from "./events.js"
 import { cli } from "./invocation.js"
 import { missingGrants, returnedCalendars } from "./missing.js"
 import { rememberCalendars } from "./seen.js"
@@ -106,12 +108,18 @@ export async function chooseGrants(
       console.error("Choose a unique, nonempty alias.")
     } while (true)
     aliases.add(alias)
-    const grant = { ref, alias, id: old?.id ?? "cal_" + randomUUID(), ...grantAccess(mode) }
+    const grant = {
+      ref,
+      alias,
+      id: old?.id ?? "cal_" + randomUUID(),
+      ...grantAccess(mode),
+      ...keepWriting(ref, old),
+    }
     grants.push(grant)
     review.push(reviewChange(displayCalendar(calendar), grant, old))
   }
   if (!grants.length && (adding || !previous.length)) return
-  console.error("Read-only access for " + text(label))
+  console.error("Access for " + text(label))
   for (const line of review) console.error(line)
   if (!adding) {
     const kept = new Set(grants.map((g) => g.ref))
@@ -140,7 +148,8 @@ export async function replaceGone(
     if (await confirm("Share them again with the same access?")) {
       for (const [old, calendar] of returned) {
         gone.delete(old)
-        result.push({ ...old, ref: calendar.ref })
+        const { silent: _, ...grant } = old
+        result.push({ ...grant, ref: calendar.ref })
       }
       if (!gone.size) return result
     }
@@ -224,6 +233,7 @@ export async function revokeProfile(config: Config, label: string) {
   if (!(await confirm(prompt)))
     throw new ClientError("No changes saved.", 2, "cancelled", "whenkit agent list")
   const profile = config.profiles.find((p) => p.label === label)
+  await forgetSilent(profile)
   removeProfile(config, label)
   console.error(
     client
@@ -318,8 +328,10 @@ export async function administer(args: string[], subscription?: string) {
   }
   if (!grants.length) return revokeProfile(config, label)
   if (profile) {
+    const before = profile.grants
     profile.grants = grants
     save(config)
+    await forgetUnshared(before, profile)
   } else {
     const token = saveAgent(config, label, grants, false)
     if (!setup) {
@@ -378,6 +390,9 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
     if (config.paused) console.log("Reads paused. Run " + cli + " resume.")
     const named = owner && profiles.some((p) => p.label !== "personal")
     const names = named ? await calendarNames(config) : new Map<string, string>()
+    const silent = new Set(
+      config.profiles.flatMap((p) => p.grants.flatMap((g) => (g.silent ? [g.id] : []))),
+    )
     const refs = new Map(config.profiles.flatMap((p) => p.grants.map((g) => [g.id, g.ref])))
     for (const p of profiles) {
       console.log(
@@ -398,7 +413,15 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
         const shown = name && name !== alias ? name + " (shown as " + alias + ")" : alias
         const mode = accessMode(g)
         console.log(
-          "  " + shown + "  ·  " + (inspect ? accessLabel(mode) : accessChoice(mode).title),
+          "  " +
+            shown +
+            "  ·  " +
+            (inspect ? accessLabel(mode) : accessChoice(mode).title) +
+            (silent.has(g.id)
+              ? "  ·  Adds events without asking"
+              : g.addEvents
+                ? "  ·  Can suggest events"
+                : ""),
         )
       }
     }

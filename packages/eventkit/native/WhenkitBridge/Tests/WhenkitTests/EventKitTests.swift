@@ -90,6 +90,7 @@ private final class TestStore: EKEventStore {
     let inventory = try store.reply(inventory: true)
     let calendars = try #require(inventory["calendars"] as? [NSDictionary])
     #expect(calendars == [["name": "Work", "account": "Test account",
+                           "writable": store.work.allowsContentModifications,
                            "key": ["source": "test", "calendar": store.work.calendarIdentifier]] as NSDictionary])
     #expect(store.reads == 0)
     for (agenda, locations) in [(false, false), (true, false), (true, true)] {

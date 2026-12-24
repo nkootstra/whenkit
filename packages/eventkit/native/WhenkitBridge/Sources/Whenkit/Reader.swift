@@ -37,6 +37,7 @@ private struct InventoryItem: Encodable {
     let name: String
     let account: String
     let color: String?
+    let writable: Bool
 }
 
 func hexColor(_ color: NSColor?) -> String? {
@@ -92,7 +93,8 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     let calendars = store.calendars(for: .event)
     if request.op == "inventory" {
         return Response(id: id, calendars: calendars.map {
-            InventoryItem(key: $0.key, name: $0.title, account: $0.source.title, color: hexColor($0.color))
+            InventoryItem(key: $0.key, name: $0.title, account: $0.source.title, color: hexColor($0.color),
+                          writable: $0.allowsContentModifications)
         })
     }
     let incomplete = Response(id: id, status: "incomplete")

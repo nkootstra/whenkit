@@ -63,6 +63,7 @@ export const responses = {
         access: z.enum(accessModes),
         locations: z.boolean(),
         details: z.boolean().optional(),
+        addEvents: z.boolean().optional(),
       }),
     ),
   }),

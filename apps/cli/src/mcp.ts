@@ -119,7 +119,7 @@ function eventTools(server: McpServer, events: AgentEvents) {
         window +
         " Use it" +
         rule +
-        " Check free time first. It cannot invite guests. Do not say the event exists until this returns added. alreadyAdded means you added the same event before, so nothing new was created." +
+        " Check free time first. It cannot invite guests. Do not say the event exists until this returns added. alreadyAdded means you added the same event before, so nothing new was created. The returned times show where it is now." +
         wait,
       inputSchema: z.strictObject(eventFields),
       outputSchema: eventResult,

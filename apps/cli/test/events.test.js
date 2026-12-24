@@ -183,7 +183,7 @@ test("only the owner's window turns on silent adding, and it is limited", async 
   const add = async () => {
     await addEvent(file, { ...event, title: "Event " + n++ }, undefined, async (raw) => {
       asked = JSON.parse(raw)
-      return JSON.stringify({ v: 1, status: "added" })
+      return JSON.stringify({ v: 1, status: "added", silent: asked.silent })
     })
     return asked.silent
   }
@@ -326,7 +326,7 @@ test("an agent changes and removes only what it added itself", async () => {
     undefined,
     answers("changed"),
   )
-  assert.equal(moved.end, "2099-01-02T10:00:00.000Z")
+  assert.equal(moved.end, "2099-01-02T11:00:00+01:00")
   const [request] = requests
   assert.equal(request.end - request.start, 3600000)
   assert.equal(request.title, "Hygienist")
@@ -382,11 +382,12 @@ test("changes count toward the limit, and without a history the window decides",
   const silent = []
   const change = async (raw) => {
     silent.push(JSON.parse(raw).silent === true)
-    return reply("changed")
+    // A window the app opened anyway does not count toward the limit.
+    return JSON.stringify({ v: 1, status: "changed", receipt: {}, silent: silent.length > 2 })
   }
-  for (let n = 0; n < 10; n++)
+  for (let n = 0; n < 13; n++)
     await changeEvent(file, { id, title: "Name " + n }, undefined, change)
-  assert.deepEqual(silent, [...Array(9).fill(true), false])
+  assert.deepEqual(silent, [...Array(12).fill(true), false])
   const history = join(HOME, ".whenkit", "added.json")
   writeFileSync(history, "broken", { mode: 0o600 })
   let request
@@ -423,4 +424,24 @@ test("the owner sees what was added and can remove it", async (t) => {
   assert.ok(!("receipt" in events[0]))
   await addedCommand(["added"], false, true)
   assert.match(log.mock.calls.at(-3).arguments[0], new RegExp(id + ".*Dentist.*Removed"))
+})
+
+test("a moved event is found at both times, and an unsigned one needs a click", async () => {
+  const { id } = await added()
+  const start = "2099-01-01T14:00:00+01:00"
+  await changeEvent(file, { id, start }, undefined, async () => reply("changed"))
+  const present = async () => reply("present")
+  // The same instants written in another offset.
+  const moved = { ...event, start: "2099-01-01T13:00:00Z", end: "2099-01-01T14:00:00Z" }
+  for (const input of [event, moved]) {
+    const found = await addEvent(file, input, undefined, never, present)
+    assert.deepEqual([found.id, found.start, found.alreadyAdded], [id, start, true])
+  }
+  let opened = 0
+  const ask = async () => {
+    opened++
+    return reply("added")
+  }
+  await addEvent(file, event, undefined, ask, async () => reply("unknown"))
+  assert.equal(opened, 1)
 })

@@ -121,6 +121,12 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
     let no: (NSAlert) -> NSApplication.ModalResponse = { _ in windows += 1; return .alertSecondButtonReturn }
     let remove = change(.remove, store, silent: true)
     #expect(run(remove, store, silentFor: calendar) == "removed" && store.removes == 1)
+    // The history says whether the owner was asked.
+    let quiet = remove.run(store: store, access: { "fullAccess" }, allowed: { _ in calendar }, key: key, ask: no)
+    let asked = remove.run(store: store, access: { "fullAccess" }, allowed: { _ in nil }, key: key,
+                           ask: { _ in .alertFirstButtonReturn })
+    #expect(quiet.silent == true && asked.status == "removed" && asked.silent == nil && windows == 0)
+    store.removes = 1
     #expect(run(remove, store, ask: no) == "cancelled")
     #expect(run(remove, store, silentFor: CalendarKey(source: "test", calendar: "other"), ask: no) == "cancelled")
     store.item.title = "Dentist, bring card"

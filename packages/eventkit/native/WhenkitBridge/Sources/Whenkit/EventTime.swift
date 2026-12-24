@@ -69,8 +69,10 @@ struct Repeat: Decodable {
     func rule() -> EKRecurrenceRule? {
         let kinds: [String: EKRecurrenceFrequency] = ["day": .daily, "week": .weekly, "month": .monthly, "year": .yearly]
         let step = interval ?? 1
+        // EventKit raises an exception for a day it does not know.
+        guard let kind = kinds[every], step > 0, on == nil || every == "week",
+              on?.allSatisfy({ (1...7).contains($0) }) ?? true else { return nil }
         let days = on?.compactMap { EKWeekday(rawValue: $0).map { EKRecurrenceDayOfWeek($0) } }
-        guard let kind = kinds[every], step > 0, days?.count == on?.count else { return nil }
         var end: EKRecurrenceEnd?
         if let until {
             guard let day = EventTime.day(until), let next = Calendar.current.date(byAdding: .day, value: 1, to: day)

@@ -40,7 +40,10 @@ struct Suggestion: Decodable {
         }
         guard let destination = target() else { return Reply(status: "unavailable") }
         if silent == true, let agent, allowed(agent) == calendar {
-            return wanted() ? save(time, to: destination, in: store) : Reply(status: "cancelled")
+            guard wanted() else { return Reply(status: "cancelled") }
+            var reply = save(time, to: destination, in: store)
+            reply.silent = true
+            return reply
         }
         NSApplication.shared.activate(ignoringOtherApps: true)
         let alert = NSAlert()

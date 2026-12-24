@@ -159,6 +159,8 @@ const reply = z.object({
     "failed",
   ]),
   receipt: z.unknown().optional(),
+  // The app says whether it skipped the window. Asking for that is no guarantee.
+  silent: z.boolean().optional(),
 })
 type Ask = (request: string, signal?: AbortSignal) => Promise<string>
 const askOwner: Ask = (request, signal) => launch(app, "add", request, signal)
@@ -207,6 +209,21 @@ function allowed(file: string) {
   return { profile, grant, client, agent: agentId(profile) }
 }
 
+// Finds an event by its first form or its current one, so a moved event is not added twice.
+const eventKey = ({
+  ref,
+  title,
+  start,
+  end,
+  repeat,
+}: Pick<Entry, "ref" | "title" | "start" | "end" | "repeat">) =>
+  JSON.stringify([
+    ref,
+    title,
+    ...[start, end].map((t) => (isDay(t) ? t : Date.parse(t))),
+    repeat && { ...repeat, ...(repeat.on ? { on: [...new Set(repeat.on)].sort() } : {}) },
+  ])
+
 let waiting = false
 async function oneAtATime<A>(run: () => Promise<A>) {
   if (waiting)
@@ -233,8 +250,8 @@ export const addEvent = (
   oneAtATime(async () => {
     const event = prepare(input)
     const { profile, grant, client, agent } = allowed(file)
-    const { title, days, start, end, repeats } = event as typeof event & { title: string }
-    const key = JSON.stringify([grant.ref, title, days ?? [start, end], repeats])
+    const title = event.title ?? input.title
+    const key = eventKey({ ...input, title, ref: grant.ref })
     const result = (id?: string) => ({
       added: true as const,
       ...(id ? { id } : {}),
@@ -245,7 +262,9 @@ export const addEvent = (
 
     let known: Entry | undefined
     try {
-      known = readAdded().findLast((e) => e.agent === agent && e.key === key)
+      known = readAdded().findLast(
+        (e) => e.agent === agent && (e.key === key || eventKey(e) === key),
+      )
     } catch {
       /* The window decides, because silentNow fails too. */
     }
@@ -264,15 +283,20 @@ export const addEvent = (
           start: known.start,
           end: known.end,
         }
-      if (status !== "missing") throw notChanged(status)
+      // Anything else means Whenkit cannot tell, so the window decides.
       known.removed = "owner"
-      await record((events) => {
-        for (const e of events) if (e.id === id) e.removed = "owner"
-      })
+      if (status === "missing")
+        await record((events) => {
+          for (const e of events) if (e.id === id) e.removed = "owner"
+        })
     }
     // Someone who deleted an event should not see it return on the next run.
     const silent = known?.removed !== "owner" && silentNow(grant, agent)
-    const { status, receipt } = await send(
+    const {
+      status,
+      receipt,
+      silent: unasked,
+    } = await send(
       ask,
       { ...event, client, calendar: calendarKey(grant), agent, ...(silent ? { silent } : {}) },
       signal,
@@ -292,7 +316,7 @@ export const addEvent = (
           start: input.start,
           end: input.end,
           ...(input.repeat ? { repeat: input.repeat } : {}),
-          log: [{ at: Date.now(), action: "added", ...(silent ? { silent } : {}) }],
+          log: [{ at: Date.now(), action: "added", ...(unasked ? { silent: true } : {}) }],
         })
       })
       return result(saved && receipt ? id : undefined)
@@ -352,7 +376,11 @@ async function apply(
   ask: Ask,
   signal?: AbortSignal,
 ) {
-  const { status, receipt } = await send(ask, { ...request, receipt: entry.receipt }, signal)
+  const { status, receipt, silent } = await send(
+    ask,
+    { ...request, receipt: entry.receipt },
+    signal,
+  )
   const done = request.action === "remove" ? "removed" : "changed"
   if (status !== done && status !== "missing") throw notChanged(status)
   const removed = status === "missing" ? "owner" : done === "removed" ? by : undefined
@@ -365,7 +393,7 @@ async function apply(
     saved.log.push({
       at: Date.now(),
       action: done,
-      ...(request.silent ? { silent: true } : {}),
+      ...(silent ? { silent } : {}),
     })
   })
   if (status === "missing") throw notChanged(status)
@@ -406,8 +434,13 @@ export const changeEvent = (
 function shifted(entry: Entry, start: string) {
   if (isDay(start) !== isDay(entry.start))
     throw invalid("Give both start and end to switch between times and whole days.")
-  const end = new Date(Date.parse(start) + Date.parse(entry.end) - Date.parse(entry.start))
-  return isDay(start) ? end.toISOString().slice(0, 10) : end.toISOString()
+  const end = Date.parse(start) + Date.parse(entry.end) - Date.parse(entry.start)
+  if (isDay(start)) return new Date(end).toISOString().slice(0, 10)
+  const [offset] = /Z$|[+-]\d\d:\d\d$/.exec(start) ?? ["Z"]
+  if (offset === "Z") return new Date(end).toISOString()
+  const [hours, minutes] = offset.slice(1).split(":").map(Number)
+  const ahead = (offset[0] === "-" ? -1 : 1) * (hours * 60 + minutes) * 60000
+  return new Date(end + ahead).toISOString().slice(0, 19) + offset
 }
 
 export const removeEvent = (
@@ -604,8 +637,8 @@ export async function askAgain(label: string, ask?: Ask) {
   console.error("Whenkit asks again before it adds an event.")
 }
 
-type Pick = (items: readonly Calendar[]) => Promise<Calendar | undefined>
-const pickCalendar: Pick = (items) =>
+type PickCalendar = (items: readonly Calendar[]) => Promise<Calendar | undefined>
+const pickCalendar: PickCalendar = (items) =>
   choose(
     Prompt.Select<Calendar | undefined>({
       message: "Where may it add events? You approve each one in a window.",
@@ -617,7 +650,7 @@ const pickCalendar: Pick = (items) =>
   )
 
 // One calendar per agent, so the agent never has to choose and the owner knows where to look.
-export async function allowEvents(label: string, pick: Pick = pickCalendar) {
+export async function allowEvents(label: string, pick: PickCalendar = pickCalendar) {
   const config = newOrExisting()
   const profile = config.profiles.find((p) => p.label === label)
   if (!profile) throw new ClientError("Unknown agent.", 2, "invalid_profile", "whenkit setup")

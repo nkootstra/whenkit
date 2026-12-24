@@ -35,7 +35,10 @@ struct Change: Decodable {
         }
         let untouched = receipt.untouched(event)
         if silent == true, untouched, let agent, allowed(agent) == receipt.calendar {
-            return wanted() ? save(event, time, in: store, key: key) : Reply(status: "cancelled")
+            guard wanted() else { return Reply(status: "cancelled") }
+            var reply = save(event, time, in: store, key: key)
+            reply.silent = true
+            return reply
         }
         NSApplication.shared.activate(ignoringOtherApps: true)
         let shown = Receipt.issue(for: event, agent: receipt.agent, key: key)

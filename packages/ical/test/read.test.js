@@ -249,6 +249,9 @@ test("a session parses a feed once and starts over after a bad one", async (t) =
   process.on("worker", capture)
   t.after(() => process.off("worker", capture))
   const parse = keepParser(50)
+  // An idle worker does not keep the process running, so the test has to.
+  const awake = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(awake))
   const titles = (text, search) =>
     Effect.runPromise(
       CalendarReader.use((r) =>

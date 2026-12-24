@@ -8,7 +8,7 @@ The HTTP handler authenticates token clients, including MCP and scripted CLI rea
 
 The native reader and subscription worker include participant fields, URLs and notes only for Everything. The core projects a fixed set of fields and identifies HTTPS meeting links. The CLI, HTTP and MCP expose the same nested `details` object. The owner and each client have independent grants.
 
-The core checks coverage and projects an allowlist of public fields. The handler validates the response and checks the grant revision again before sending data. If a grant changes during a read, the client must retry. No event cache is used.
+The core checks coverage and projects an allowlist of public fields. The handler validates the response and checks the grant revision again before sending data. If a grant changes during a read, the client must retry. Nothing read from a calendar is written to disk.
 
 ## Adding a provider
 
@@ -30,7 +30,7 @@ Version 1 grants refer to the Apple connection. Loading them preserves the clien
 
 ## Subscription limits
 
-Each selected feed gets a new HTTPS request with cache revalidation. There is no fallback to cached events. The transport checks DNS results and connects to one checked public address. It rejects redirects, IP literals and responses over 2 MiB. Fetch and expansion have an eight-second budget per subscription. Up to four run at a time. A worker expands up to 50,000 recurrence steps. A read can return up to 1,000 occurrences.
+Each command and each service read gets a new HTTPS request with cache revalidation. An MCP session reuses a finished download for up to 60 seconds, because many publishers send no ETag and a series of questions would fetch the same file each time. It holds the feed in memory only. A failed download is never kept and there is no fallback to an older one. The transport checks DNS results and connects to one checked public address. It rejects redirects, IP literals and responses over 2 MiB. Fetch and expansion have an eight-second budget per subscription. Up to four run at a time. A worker expands up to 50,000 recurrence steps. A read can return up to 1,000 occurrences.
 
 Use a UTF-8 iCalendar 2.0 feed with VEVENT entries. Floating times and all-day dates use the current time zone of the computer. The `tz` in `grants.json` is kept for older versions and is not read. A requested display zone does not change those instants. The reader handles cancellations, moved occurrences and transparent events. It leaves out tasks, journals and free/busy blocks, drops exact copies of an event and understands Windows time zone names. It rejects range exceptions and period-valued recurrence dates. An event it cannot read stops the query, unless its dates are at least two days outside the window and it does not repeat. It treats an invitation as declined only if the feed is named after the address that declined. Otherwise it cannot infer an attendee's identity. It cannot detect events omitted by a publisher. A successful response describes the supplied snapshot. It does not certify upstream synchronization.
 
@@ -51,6 +51,8 @@ Setup writes versioned grants and token digests to `~/.whenkit/grants.json`. The
 
 The signed app owns Calendar permission. Launch Services starts the reader. The reader connects to a temporary owner-only socket and checks the peer user ID. One request runs at a time. The reader resets its store between queries. A timeout or malformed response fails the query. The next request can start a new reader.
 
+An MCP session keeps one reader open and closes it after five minutes without a request. Starting the app takes most of the time of a read. Settings and grants are still loaded for every call, and the signature is checked before every start. If the reader went away while idle, a read is sent once more to a new one. A change is never sent twice, because the first one may have been saved. The caller then gets an error that says so.
+
 Effect limits the bridge to one active exchange and 32 requests including queued work. A disconnected HTTP client or cancelled MCP call interrupts the read. Queued work releases its place. An active exchange closes its socket so a late reply cannot reach another client. Swift can finish an EventKit operation already in progress.
 
 The operating system account is the trust boundary. A process with unrestricted access as that user can access local configuration and invoke the companion. For mutually untrusted agents, isolate execution and expose only a scoped client. Do not mount the owner's home directory in an agent sandbox.
@@ -67,11 +69,15 @@ Legacy bearer tokens still require the local service.
 
 ## Adding events
 
-Reading stays the default. A grant with `write` lets one local MCP profile call `add_event` for that calendar. HTTP has no route for it. These flags live on the grant because older versions ignore unknown grant fields but reject unknown profile fields.
+Reading stays the default. A grant with `write` lets one local MCP profile add events to that calendar. HTTP has no route for it. These flags live on the grant because older versions ignore unknown grant fields but reject unknown profile fields.
 
-The CLI validates and cleans the text, then starts the signed app with the request in an owner-only file. The app shows the same values it saves. It closes without saving after five minutes, or when the request file disappears because the caller cancelled. Overlaps appear in the window and never in the reply. One suggestion waits at a time per server.
+The CLI validates and cleans the text, then starts the signed app with the request in an owner-only file. The app shows the same values it saves. It closes without saving after five minutes, or when the request file disappears because the caller cancelled. Overlaps appear in the window and never in the reply. One request waits at a time per server. A request can hold up to 20 events. The app saves the ticked ones in a single commit, so either all of them are added or none.
+
+With `silent`, the request first goes to the open reader. It saves the change if the approval below covers it. Otherwise it answers `ask` and the CLI starts a separate process for the window.
 
 After saving, the app returns a receipt with the identifiers, title and times of the event, signed with a key that only the app can read from the keychain. The CLI stores it in `added.json`. A change or removal must bring a valid receipt for the same agent. The app finds the event by its local identifier, then by the identifier from the calendar server. Without a keychain key, events are still added, but agents cannot change them.
+
+Changing one date of a series detaches that date. Changing a date and every later one splits the series, and the second half gets its own receipt under `parts` of the same entry. When a series moves to another time, macOS brings back dates that were removed. The app removes them again.
 
 `added.json` also holds the request behind each event, so a repeated request finds the existing event instead of adding another. This compares only with events the same agent added, because a match with other events would reveal them. If the file cannot be read, every event needs a click.
 

@@ -81,7 +81,7 @@ Whenkit reads what Apple Calendar shows. To include Google Calendar or Outlook, 
 
 For subscriptions, paste the link at the hidden prompt. Use a public HTTPS endpoint on port 443. Whenkit upgrades webcal links to HTTPS and rejects redirects. Treat private links like passwords. Whenkit stores each link in a plain text file under `~/.whenkit` with owner-only permissions.
 
-Each time query fetches the selected feeds again. The server sees these requests. A read covers only events the publisher includes. Check the date range before relying on a feed. The `readAt` field shows when Whenkit finished reading. The publisher can still have old data.
+Each command fetches the selected feeds again. While an agent has Whenkit open, a feed is fetched at most once a minute, so a change can take a minute to show. If a fetch fails, the read fails. Whenkit never falls back to an older copy. The server sees these requests. A read covers only events the publisher includes. Check the date range before relying on a feed. The `readAt` field shows when Whenkit finished reading. The publisher can still have old data.
 
 All-day events in Birthdays and in calendars you subscribe to in Apple Calendar do not count as busy. Results list them under `ignoredAllDay`. This includes a team vacation calendar if you subscribe to it in Apple Calendar. All-day events in your other calendars, and in links you add to Whenkit, count unless they are marked as free.
 
@@ -127,20 +127,25 @@ Profiles added with `--client` need this version or later. An older Whenkit cann
 An agent cannot add events until you turn this on. It needs macOS 14 or later on Apple Silicon and an agent that uses MCP.
 
 1. Run `whenkit setup` and choose the agent.
-2. Choose **Let it suggest events…** and pick one calendar. The list shows the calendars you share with this agent that accept new events.
+2. Choose **Let it add events…** and pick one calendar. The list shows the calendars you share with this agent that accept new events.
 3. Open a new session in the agent.
 
-Each suggestion opens a window with the title, time, location and notes, plus any events it overlaps. The agent does not learn about the overlaps. Click **Add Event** to save it. The window closes after five minutes without an answer and adds nothing.
+Each request opens a window with the title, time, location and notes, plus any events it overlaps. The agent does not learn about the overlaps. Click **Add Event** to save it. An agent can add up to 20 events at once. The window then lists them, and you clear the ones you do not want. It closes after five minutes without an answer and adds nothing.
 
 | You can ask | What happens |
 | --- | --- |
 | “Add the dentist on Friday at 10:00 and remind me an hour before.” | One event with a reminder |
 | “Block Thursday and Friday.” | An all-day event |
 | “Gym every Tuesday at 18:00 until March.” | A repeating event |
+| “Drinks on the last Friday of every month.” | A repeating event on that weekday |
+| “Add my flight. It leaves New York at 18:00.” | An event in the time zone of New York |
+| “Add these four classes.” | Four events in one window |
 | “Move the dentist to Monday.” | The agent changes an event it added |
+| “No gym on 14 January.” | It removes that date and keeps the others |
+| “From February, gym starts at 19:00.” | It changes that date and every later one |
 | “Remove the gym from my calendar.” | It removes every repeat, including past ones |
 
-The agent can change or remove only events it added since you connected it. The signed app marks each one, so an edited settings file cannot point an agent at your other events. To move a repeating event, the agent removes it and adds a new one. If the same request runs twice, the event is not added again. If you delete an event yourself and the agent tries to add it again, Whenkit always asks.
+The agent can change or remove only events it added since you connected it. The signed app marks each one, so an edited settings file cannot point an agent at your other events. If the same request runs twice, the event is not added again. If you delete an event yourself and the agent tries to add it again, Whenkit always asks.
 
 Whenkit cannot invite people.
 
@@ -151,15 +156,15 @@ whenkit added
 whenkit added remove evt_1a2b3c4d
 ```
 
-The list shows the last 50 events that agents added, when they changed and whether you were asked. Removing one opens a window to confirm. Whenkit keeps the titles and times of these events in `~/.whenkit/added.json`, which only your account can read.
+The list shows the last 50 events that agents added, when they changed, who removed them and whether you were asked. Removing one opens a window to confirm. Whenkit keeps the titles and times of these events in `~/.whenkit/added.json`, which only your account can read.
 
 ### Without asking each time
 
-For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 10 times an hour. After that, Whenkit asks again. It also asks if you edited the event or if the event has guests.
+For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 10 times an hour. Each event in a list counts. After that, Whenkit asks again. It also asks if you edited the event or if the event has guests.
 
 Turn this on only for an agent you trust. A website, email or file the agent reads could trick it into adding something. The signed app keeps your approval in the macOS keychain, so editing the Whenkit settings is not enough to turn this on. While it is on, another program running under your account could use the same approval, and the hourly limit would not stop it.
 
-Choose **Ask before adding events** to bring the window back, or **Stop event suggestions** to turn adding off. `whenkit pause` stops both reading and adding. Events already added stay in your calendar.
+Choose **Ask before adding events** to bring the window back, or **Stop adding events** to turn adding off. `whenkit pause` stops both reading and adding. Events already added stay in your calendar.
 
 ## Agent-assisted setup on macOS
 
@@ -211,7 +216,7 @@ read -rs 'WHENKIT_TOKEN?Whenkit token: ' && export WHENKIT_TOKEN
 whenkit today --json
 ```
 
-For MCP, start `whenkit mcp` over stdio with the client's token. Tools include `list_calendars`, `list_events`, `get_busy_intervals` and `find_free_time`. `add_event`, `list_added_events`, `change_event` and `remove_event` appear only for an agent [you let add events](#add-events). Treat calendar content as untrusted data.
+For MCP, start `whenkit mcp` over stdio with the client's token. Tools include `list_calendars`, `list_events`, `get_busy_intervals` and `find_free_time`. `add_event`, `add_events`, `list_added_events`, `change_event` and `remove_event` appear only for an agent [you let add events](#add-events). Treat calendar content as untrusted data.
 
 Use `whenkit agent edit briefing` to replace grants or `whenkit agent revoke briefing` to invalidate the token. Pause and resume all reads with `whenkit pause` and `whenkit resume`. Ctrl-C stops the service.
 

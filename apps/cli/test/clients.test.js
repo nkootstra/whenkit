@@ -14,6 +14,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { localServer, handler } from "../.test-dist/server.js"
 import { digest } from "../.test-dist/grants.js"
 
+// Reads without a zone use the computer's, here and in the processes these tests start.
+process.env.TZ = "Europe/Amsterdam"
+
 test("CLI and MCP use the same local grants, output schemas and errors", async (t) => {
   const home = await mkdtemp("/tmp/whenkit-test-")
   t.after(() => rm(home, { recursive: true }))
@@ -58,7 +61,8 @@ test("CLI and MCP use the same local grants, output schemas and errors", async (
   server.listen(join(dir, "whenkit.sock"))
   await once(server, "listening")
   t.after(() => server.close())
-  const env = { ...coverage, HOME: home, WHENKIT_TOKEN: token }
+  const { TZ } = process.env
+  const env = { ...coverage, HOME: home, WHENKIT_TOKEN: token, TZ }
   const path = resolve("dist/cli.js")
   const cli = async (...args) =>
     JSON.parse(

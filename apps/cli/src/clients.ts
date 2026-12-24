@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
-import { accessSync, constants, readFileSync } from "node:fs"
+import { accessSync, constants, existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { ClientError } from "./errors.js"
@@ -17,7 +17,7 @@ export interface ServerEntry {
 
 // "missing" means no whenkit entry. Otherwise the credential file it uses, if any.
 // An entry is unused when it starts Whenkit without a credential, as a registry install does.
-type Lookup = "missing" | { file?: string; unused: boolean }
+type Lookup = "missing" | { file?: string; unused: boolean; words: string[] }
 
 const serverEntry = z.object({
   command: z.string().optional(),
@@ -29,6 +29,7 @@ const serverEntry = z.object({
 function describe({ command = "", args, env }: z.infer<typeof serverEntry>): Lookup {
   const words = [command, ...(args ?? [])]
   return {
+    words,
     file: env?.WHENKIT_TOKEN_FILE,
     unused:
       env?.WHENKIT_TOKEN_FILE === undefined &&
@@ -185,16 +186,51 @@ export const clientStates = {
   connected: "connected",
   missing: "entry missing",
   changed: "entry changed",
+  broken: "cannot start",
+  outdated: "older version",
   unknown: "could not check",
 }
 
 export async function clientState(id: ClientId, file: string): Promise<keyof typeof clientStates> {
   try {
     const found = await clients[id].lookup()
-    return found === "missing" ? "missing" : found.file === file ? "connected" : "changed"
+    if (found === "missing") return "missing"
+    if (found.file !== file) return "changed"
+    // Removing a Node version or a global install leaves the entry pointing at nothing.
+    if (found.words.slice(0, 2).some((word) => isAbsolute(word) && !existsSync(word)))
+      return "broken"
+    // An entry made through npx names one version, so it never updates itself.
+    const pinned = found.words.flatMap((word) => /^whenkit@(\d+\.\d+\.\d+)$/.exec(word)?.[1] ?? [])
+    return pinned.some((v) => v.localeCompare(version, "en", { numeric: true }) < 0)
+      ? "outdated"
+      : "connected"
   } catch {
     return "unknown"
   }
+}
+
+export const repairable = (state: keyof typeof clientStates) =>
+  state === "missing" || state === "broken" || state === "outdated"
+
+// Writes the entry again with the same credential, so access does not change.
+export async function repairClient(id: ClientId, file: string) {
+  const { title, command, add, remove } = clients[id]
+  const state = await clientState(id, file)
+  if (!repairable(state)) return false
+  const entry = { ...serverCommand(import.meta.dirname), env: { WHENKIT_TOKEN_FILE: file } }
+  try {
+    if (state !== "missing") await call(command, remove)
+    await call(command, add(entry))
+  } catch {
+    /* The settings decide whether the entry was added. */
+  }
+  if ((await clientState(id, file)) === "connected") return true
+  throw new ClientError(
+    "Could not update the whenkit entry in " + title + ". What it can see did not change.",
+    4,
+    "client_failed",
+    command + " mcp list",
+  )
 }
 
 // Returns false when the entry is gone or now belongs to something else.

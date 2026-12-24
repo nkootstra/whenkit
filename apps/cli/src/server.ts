@@ -6,6 +6,7 @@ import { Effect, Result } from "effect"
 import { CalendarReader, read, type Query, type Route } from "@whenkit/core"
 import { type Config, digest, load, socketPath } from "./grants.js"
 import { publicGrant } from "./access.js"
+import { localZone } from "./zone.js"
 
 import { host, port, origin, responses } from "./protocol.js"
 const errors = { invalid_request: 400, forbidden: 403, too_large: 422, coverage_incomplete: 503 }
@@ -69,7 +70,10 @@ export const readProfile = Effect.fn("Whenkit.readProfile")(function* (
         return { error: "invalid_request" } as const
     }
     const result = yield* Effect.result(read(profile.grants, query(route, params, tz)))
-    if (Result.isFailure(result)) return { error: result.failure.code } as const
+    if (Result.isFailure(result)) {
+      const { code, connection } = result.failure
+      return { error: code, connection } as const
+    }
     response = result.success
   }
   return { data: responses[route].parse(response) } as const
@@ -110,7 +114,7 @@ export function handler(reader: typeof CalendarReader.Service, config = load) {
       const params = url.searchParams
       if (url.pathname !== "/v1/" + route) return fail(400, "invalid_request")
       const result = await Effect.runPromise(
-        readProfile(profile, route, params, initial.tz).pipe(
+        readProfile(profile, route, params, localZone()).pipe(
           Effect.provideService(CalendarReader, reader),
         ),
         { signal: controller.signal },

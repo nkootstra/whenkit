@@ -18,6 +18,7 @@ import {
   clientTitle,
   removeCommand,
   removeFromClient,
+  repairable,
 } from "./clients.js"
 import {
   accessModes,
@@ -30,6 +31,8 @@ import {
 import { displayCalendar, text } from "./render.js"
 import { nextAlias } from "./aliases.js"
 import { cli } from "./invocation.js"
+import { missingGrants, returnedCalendars } from "./missing.js"
+import { rememberCalendars } from "./seen.js"
 
 export async function chooseGrants(
   items: readonly Calendar[],
@@ -117,6 +120,86 @@ export async function chooseGrants(
   }
   if (!grants.length) return grants
   if (await confirm("Save these permissions?")) return adding ? [...previous, ...grants] : grants
+}
+
+// After a merge or removal, only ask about the calendars that are gone.
+// Returns "all" when the owner prefers to choose everything again.
+export async function replaceGone(
+  items: readonly Calendar[],
+  previous: readonly Grant[],
+  label: string,
+) {
+  const gone = new Set(missingGrants(previous, items))
+  const result = previous.filter((g) => !gone.has(g))
+  const review: string[] = []
+  const returned = returnedCalendars(items, previous)
+  if (returned.size) {
+    console.error("These look like calendars you shared before:")
+    for (const [old, calendar] of returned)
+      console.error("  " + displayCalendar(calendar) + " · " + reviewGrant(old))
+    if (await confirm("Share them again with the same access?")) {
+      for (const [old, calendar] of returned) {
+        gone.delete(old)
+        result.push({ ...old, ref: calendar.ref })
+      }
+      if (!gone.size) return result
+    }
+  }
+  for (const old of gone) {
+    const free = items.filter((c) => !result.some((g) => g.ref === c.ref))
+    const choice = await choose(
+      Prompt.Select<Calendar | "remove" | "all">({
+        message: text(old.alias) + " is gone. Did its events move to another calendar?",
+        choices: [
+          {
+            title: "No, or to one already shared",
+            description: "Remove " + text(old.alias),
+            value: "remove",
+          },
+          ...free.map((c) => ({
+            title: displayCalendar(c),
+            description: "Share it instead, with the same access",
+            value: c,
+          })),
+          { title: "Choose all calendars again", value: "all" },
+        ],
+        maxPerPage: Math.max(3, Math.min(12, (process.stderr.rows || 24) - 5)),
+      }),
+    )
+    if (choice === "all") return "all"
+    review.push("Remove · " + reviewGrant(old))
+    if (choice === "remove") continue
+    const taken = new Set(result.map((g) => g.alias))
+    let alias = label === "personal" ? text(choice.name) : nextAlias(choice, accessMode(old), taken)
+    for (let n = 2; !alias || taken.has(alias); n++)
+      alias = (text(choice.name) || "Calendar") + " " + n
+    // A different calendar gets a new ID.
+    const grant = {
+      id: "cal_" + randomUUID(),
+      ref: choice.ref,
+      alias,
+      ...grantAccess(accessMode(old)),
+    }
+    result.push(grant)
+    review.push(reviewChange(displayCalendar(choice), grant))
+  }
+  for (const line of review) console.error(line)
+  if (result.length) console.error("Other calendars stay the same.")
+  if (!result.length || (await confirm("Save these permissions?"))) return result
+}
+
+// The terminal flow for changing a profile that exists.
+export async function editGrants(
+  items: readonly Calendar[],
+  previous: Grant[],
+  label: string,
+  adding = false,
+) {
+  if (!adding && missingGrants(previous, items).length) {
+    const result = await replaceGone(items, previous, label)
+    if (result !== "all") return result
+  }
+  return chooseGrants(items, previous, label, adding)
 }
 
 function reviewChange(name: string, grant: Grant, old?: Grant) {
@@ -221,7 +304,7 @@ export async function administer(args: string[], subscription?: string) {
     ? config.connections.filter((c) => c.id === subscription && c.provider === "ical")
     : config.connections
   const calendars = await inventory({ ...config, connections })
-  const grants = await chooseGrants(
+  const grants = await editGrants(
     calendars,
     profile?.grants ?? [],
     label,
@@ -245,6 +328,7 @@ export async function administer(args: string[], subscription?: string) {
       console.error("Run " + cli + " serve for client access.")
     }
   }
+  if (!subscription) rememberCalendars(config, profile ?? config.profiles.at(-1)!, calendars)
   if (setup)
     console.error(
       config.paused
@@ -306,6 +390,8 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
             ? "  ·  " + clientTitle(p.client) + " (" + clientStates[p.clientStatus] + ")"
             : ""),
       )
+      if (p.clientStatus && repairable(p.clientStatus))
+        console.log("  To fix this, run " + cli + " setup and choose it.")
       for (const g of p.grants) {
         const name = names.get(refs.get(g.id) ?? "")
         const alias = text(g.alias)

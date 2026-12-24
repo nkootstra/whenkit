@@ -182,3 +182,63 @@ test("the parser worker exits before the read completes", async (t) => {
   await Effect.runPromise(query(async () => feed))
   assert.equal(worker.threadId, -1)
 })
+
+test("one odd entry does not make the rest of a calendar unreadable", async () => {
+  const good = "UID:good\nDTSTART:20260328T090000Z\nDTEND:20260328T100000Z\nSUMMARY:Ok"
+  const starts = async (text) =>
+    (await Effect.runPromise(query(async () => text)))[0].occurrences.map((e) =>
+      new Date(e.start).toISOString(),
+    )
+  const only = ["2026-03-28T09:00:00.000Z"]
+  const task = "BEGIN:VTODO\r\nUID:T\r\nSUMMARY:Task\r\nEND:VTODO\r\nEND:VCALENDAR"
+  assert.deepEqual(await starts(calendar(good).replace("END:VCALENDAR", task)), only)
+  assert.deepEqual(await starts(calendar(good, good)), only)
+  // Copies that differ are both kept, because either could be the real time.
+  assert.equal((await starts(calendar(good, good.replaceAll("T09", "T07")))).length, 2)
+  for (const old of [
+    "UID:X\nDTSTART:20200101T100000Z\nDTEND:20200101T090000Z",
+    "UID:X\nDTSTART;TZID=Bad/Zone:20200101T100000\nDTEND;TZID=Bad/Zone:20200101T110000",
+    "UID:X\nDTSTART;TZID=Bad/Zone:20300101T100000",
+  ])
+    assert.deepEqual(await starts(calendar(good, old)), only)
+})
+test("an unreadable event that could fall in the window still stops the read", async () => {
+  for (const event of [
+    "UID:X\nDTSTART;TZID=Bad/Zone:20260326T230000\nDTEND;TZID=Bad/Zone:20260326T233000",
+    "UID:X\nDTSTART;TZID=Bad/Zone:20200101T100000",
+    "UID:X\nDTSTART;TZID=Bad/Zone:20200101T100000\nDTEND;TZID=Bad/Zone:20200101T110000\nRRULE:FREQ=DAILY",
+    "UID:X\nRECURRENCE-ID:20200101T100000Z\nDTSTART:20200102T100000Z\nDTEND:20200102T090000Z",
+    "UID:X\nDTEND:20200101T110000Z",
+    "UID:X\nDTSTART:20200101T100000Z\nDTEND:20200101T110000Z\nDURATION:P9999D",
+  ]) {
+    const error = await Effect.runPromise(Effect.flip(query(async () => calendar(event))))
+    assert.equal(error.code, "coverage_incomplete", event)
+  }
+})
+test("Outlook time zone names resolve, including daylight saving time", async () => {
+  const { zoneName } = await import("../dist/zones.js")
+  const value = calendar(
+    "UID:X\nDTSTART;TZID=W. Europe Standard Time:20260328T090000\nDTEND;TZID=W. Europe Standard Time:20260328T100000\nRRULE:FREQ=DAILY;COUNT=2",
+  )
+  const [{ occurrences }] = await Effect.runPromise(query(async () => value))
+  assert.deepEqual(
+    occurrences.map((e) => new Date(e.start).getUTCHours()),
+    [8, 7],
+  )
+  assert.equal(zoneName("Europe/Amsterdam"), "Europe/Amsterdam")
+  assert.equal(zoneName("Eastern Standard Time"), "America/New_York")
+})
+test("an invitation counts as declined only when the calendar names its owner", async () => {
+  const event =
+    "UID:X\nDTSTART:20260328T090000Z\nDTEND:20260328T100000Z\nATTENDEE;PARTSTAT=DECLINED:mailto:Me@example.com\nATTENDEE;PARTSTAT=ACCEPTED:mailto:you@example.com"
+  const count = async (name) =>
+    (
+      await Effect.runPromise(
+        query(async () => calendar(event).replace("VERSION:2.0", "VERSION:2.0" + name)),
+      )
+    )[0].occurrences.length
+  assert.equal(await count("\r\nX-WR-CALNAME:me@example.com"), 0)
+  assert.equal(await count("\r\nX-WR-CALNAME:you@example.com"), 1)
+  assert.equal(await count("\r\nX-WR-CALNAME:Work"), 1)
+  assert.equal(await count(""), 1)
+})

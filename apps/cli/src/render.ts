@@ -92,6 +92,15 @@ export function render(
         .join("  ·  "),
     )
   }
+  const footer = () => {
+    if (command === "free" || command === "busy")
+      for (const { start, end } of data.ignoredAllDay ?? []) {
+        const last = local(end).subtract({ seconds: 1 }).toPlainDate().toString()
+        const days = [...new Set([start.slice(0, 10), last])].map(date).join(" to ")
+        console.log("\nNot counted as busy: all-day birthday or holiday on " + days)
+      }
+    for (const note of data.notes ?? []) console.error("\n" + note)
+  }
   if (!visible.length) {
     console.log(date(from.toPlainDate().toString()))
     console.log(
@@ -105,6 +114,7 @@ export function render(
               ? "No events this week."
               : "No events on this day.",
     )
+    footer()
     return
   }
   let previous = ""
@@ -140,4 +150,5 @@ export function render(
       console.log("              " + text(row.location))
     if (event && row.details) showDetails(row.details)
   }
+  footer()
 }

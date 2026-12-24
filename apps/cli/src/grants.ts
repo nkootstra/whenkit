@@ -14,6 +14,8 @@ import { join } from "node:path"
 import { z } from "zod"
 import { calendarRef, Grant } from "@whenkit/core"
 import { ClientError } from "./errors.js"
+import { fromNpx } from "./invocation.js"
+import { localZone } from "./zone.js"
 import { clientIds, type ClientId } from "./access.js"
 import { Schema } from "effect"
 
@@ -60,26 +62,66 @@ const Config = Legacy.extend({
 }).refine((c) => new Set(c.connections.map((x) => x.id)).size === c.connections.length)
 export type Config = z.infer<typeof Config>
 export const digest = (token: string) => createHash("sha256").update(token).digest("hex")
-const directory = join(homedir(), ".whenkit")
+export const directory = join(homedir(), ".whenkit")
 const file = join(directory, "grants.json")
-function verifyOwner(path: string, kind: "directory" | "file" | "socket") {
+const settingsError = (message: string, code: string, fix: string) =>
+  new ClientError(
+    message,
+    4,
+    code,
+    fix,
+    message + " Availability unknown. Tell the user to run `" + fix + "` in a terminal.",
+  )
+export function verifyOwner(path: string, kind: "directory" | "file" | "socket") {
   const stat = lstatSync(path)
   const valid =
     kind === "directory" ? stat.isDirectory() : kind === "file" ? stat.isFile() : stat.isSocket()
-  if (
-    !valid ||
-    stat.uid !== process.getuid?.() ||
-    (kind !== "socket" && (stat.mode & 0o077) !== 0)
-  ) {
-    throw Error("Unsafe local permissions")
-  }
+  if (!valid || stat.uid !== process.getuid?.()) throw Error("Unsafe local permissions")
+  if (kind !== "socket" && (stat.mode & 0o077) !== 0)
+    throw settingsError(
+      "Other users of this computer can open ~/.whenkit, so Whenkit does not use it. A restored backup can cause this.",
+      "unsafe_permissions",
+      "chmod -R go-rwx ~/.whenkit",
+    )
 }
 
+// An entry made through npx is updated from setup.
+const update = fromNpx(import.meta.dirname)
+  ? "npx whenkit@latest setup"
+  : "npm install -g whenkit@latest"
+const damaged = () =>
+  settingsError(
+    "The Whenkit settings are damaged. Restore ~/.whenkit from a backup, or move the file away and set Whenkit up again.",
+    "damaged_settings",
+    "mv ~/.whenkit/grants.json ~/.whenkit/grants.damaged.json",
+  )
 export function load() {
   verifyOwner(directory, "directory")
   verifyOwner(file, "file")
-  const value = JSON.parse(readFileSync(file, "utf8"))
-  if (value?.version !== 1) return Config.parse(value)
+  const raw = readFileSync(file, "utf8")
+  let value
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    throw damaged()
+  }
+  if (value?.version > 2)
+    throw settingsError(
+      "A newer version of Whenkit saved these settings.",
+      "newer_settings",
+      update,
+    )
+  if (value?.version !== 1) {
+    const current = Config.safeParse(value)
+    // Valid JSON that does not fit is more likely newer than damaged, so never suggest moving it.
+    if (!current.success)
+      throw settingsError(
+        "Whenkit cannot read these settings. A newer version may have saved them.",
+        "unreadable_settings",
+        update,
+      )
+    return current.data
+  }
   const old = Legacy.parse(value)
   return Config.parse({
     ...old,
@@ -107,7 +149,7 @@ export function newOrExisting(): Config {
         version: 2,
         revision: 0,
         paused: false,
-        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        tz: localZone(),
         profiles: [],
         connections: [],
       }
@@ -122,6 +164,18 @@ export function saveSecret(id: string, value: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   verifyOwner(directory, "directory")
   writeFileSync(secretFile(id), value, { mode: 0o600, flag: "wx" })
+}
+// Writes the new link first, so a failure never leaves the connection without one.
+export function replaceSecret(id: string, value: string) {
+  verifyOwner(directory, "directory")
+  const next = secretFile(id) + "." + randomUUID()
+  try {
+    writeFileSync(next, value, { mode: 0o600, flag: "wx" })
+    renameSync(next, secretFile(id))
+  } catch (error) {
+    rmSync(next, { force: true })
+    throw error
+  }
 }
 export const credentialPath = (id: string) => join(directory, z.uuid().parse(id) + ".token")
 
@@ -143,6 +197,7 @@ export function credentialProfile(config: Config, file: string) {
     3,
     "invalid_credential",
     "whenkit capabilities --json",
+    "This app is no longer connected to Whenkit. To connect it again, the user runs `npx whenkit@latest setup` in a terminal and starts a new session.",
   )
 }
 
@@ -171,15 +226,38 @@ export function saveAgent(
   return file ?? token
 }
 
+// Saving takes milliseconds. A lock that stays was left by a crash.
+function acquire(lock: string) {
+  const held = lstatSync(lock, { throwIfNoEntry: false })
+  if (held && Date.now() - held.mtimeMs > 30_000) rmdirSync(lock)
+  try {
+    mkdirSync(lock)
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST")
+      throw new ClientError(
+        "Another Whenkit window is saving. Nothing was changed. Try again in a minute.",
+        4,
+        "settings_busy",
+        "whenkit status",
+      )
+    throw error
+  }
+}
+
 export function save(config: Config) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   verifyOwner(directory, "directory")
   const lock = join(directory, "write.lock")
   const temp = join(directory, randomUUID())
-  mkdirSync(lock)
+  acquire(lock)
   try {
     if ((existsSync(file) ? load().revision : 0) !== config.revision)
-      throw Error("Configuration changed")
+      throw new ClientError(
+        "Your settings changed in another window. Nothing was saved. Try again.",
+        4,
+        "configuration_changed",
+        "whenkit status",
+      )
     const updated = Config.parse({ ...config, revision: config.revision + 1 })
     writeFileSync(temp, JSON.stringify(updated), { mode: 0o600, flag: "wx" })
     renameSync(temp, file)

@@ -1,0 +1,92 @@
+// Outlook and Exchange name time zones after Windows, often without describing them.
+// From the Unicode CLDR windowsZones table, territory 001.
+const names = `
+AUS Central Standard Time=Australia/Darwin
+AUS Eastern Standard Time=Australia/Sydney
+Afghanistan Standard Time=Asia/Kabul
+Alaskan Standard Time=America/Anchorage
+Arab Standard Time=Asia/Riyadh
+Arabian Standard Time=Asia/Dubai
+Arabic Standard Time=Asia/Baghdad
+Argentina Standard Time=America/Buenos_Aires
+Atlantic Standard Time=America/Halifax
+Azerbaijan Standard Time=Asia/Baku
+Azores Standard Time=Atlantic/Azores
+Bangladesh Standard Time=Asia/Dhaka
+Belarus Standard Time=Europe/Minsk
+Canada Central Standard Time=America/Regina
+Cape Verde Standard Time=Atlantic/Cape_Verde
+Caucasus Standard Time=Asia/Yerevan
+Cen. Australia Standard Time=Australia/Adelaide
+Central America Standard Time=America/Guatemala
+Central Asia Standard Time=Asia/Bishkek
+Central Brazilian Standard Time=America/Cuiaba
+Central Europe Standard Time=Europe/Budapest
+Central European Standard Time=Europe/Warsaw
+Central Pacific Standard Time=Pacific/Guadalcanal
+Central Standard Time=America/Chicago
+Central Standard Time (Mexico)=America/Mexico_City
+China Standard Time=Asia/Shanghai
+E. Africa Standard Time=Africa/Nairobi
+E. Australia Standard Time=Australia/Brisbane
+E. Europe Standard Time=Europe/Chisinau
+E. South America Standard Time=America/Sao_Paulo
+Eastern Standard Time=America/New_York
+Eastern Standard Time (Mexico)=America/Cancun
+Egypt Standard Time=Africa/Cairo
+FLE Standard Time=Europe/Kiev
+Fiji Standard Time=Pacific/Fiji
+GMT Standard Time=Europe/London
+GTB Standard Time=Europe/Bucharest
+Georgian Standard Time=Asia/Tbilisi
+Greenwich Standard Time=Atlantic/Reykjavik
+Hawaiian Standard Time=Pacific/Honolulu
+India Standard Time=Asia/Calcutta
+Iran Standard Time=Asia/Tehran
+Israel Standard Time=Asia/Jerusalem
+Jordan Standard Time=Asia/Amman
+Korea Standard Time=Asia/Seoul
+Mauritius Standard Time=Indian/Mauritius
+Middle East Standard Time=Asia/Beirut
+Montevideo Standard Time=America/Montevideo
+Morocco Standard Time=Africa/Casablanca
+Mountain Standard Time=America/Denver
+Myanmar Standard Time=Asia/Rangoon
+Namibia Standard Time=Africa/Windhoek
+Nepal Standard Time=Asia/Katmandu
+New Zealand Standard Time=Pacific/Auckland
+Newfoundland Standard Time=America/St_Johns
+Pacific SA Standard Time=America/Santiago
+Pacific Standard Time=America/Los_Angeles
+Pakistan Standard Time=Asia/Karachi
+Paraguay Standard Time=America/Asuncion
+Romance Standard Time=Europe/Paris
+Russian Standard Time=Europe/Moscow
+SA Eastern Standard Time=America/Cayenne
+SA Pacific Standard Time=America/Bogota
+SA Western Standard Time=America/La_Paz
+SE Asia Standard Time=Asia/Bangkok
+Singapore Standard Time=Asia/Singapore
+South Africa Standard Time=Africa/Johannesburg
+Sri Lanka Standard Time=Asia/Colombo
+Taipei Standard Time=Asia/Taipei
+Tasmania Standard Time=Australia/Hobart
+Tokyo Standard Time=Asia/Tokyo
+Turkey Standard Time=Europe/Istanbul
+US Eastern Standard Time=America/Indianapolis
+US Mountain Standard Time=America/Phoenix
+UTC=Etc/UTC
+Venezuela Standard Time=America/Caracas
+Vladivostok Standard Time=Asia/Vladivostok
+W. Australia Standard Time=Australia/Perth
+W. Central Africa Standard Time=Africa/Lagos
+W. Europe Standard Time=Europe/Berlin
+West Asia Standard Time=Asia/Tashkent
+West Pacific Standard Time=Pacific/Port_Moresby`
+const windows = new Map(
+  names
+    .trim()
+    .split("\n")
+    .map((line) => line.split("=") as [string, string]),
+)
+export const zoneName = (tzid: string) => windows.get(tzid) ?? tzid

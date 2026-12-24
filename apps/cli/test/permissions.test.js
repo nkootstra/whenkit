@@ -365,3 +365,173 @@ test("setup asks again for a duplicate alias without changing the first grant", 
     ],
   )
 })
+
+function merged(t) {
+  const env = fixture(t)
+  const path = join(env.HOME, ".whenkit", "grants.json")
+  const config = JSON.parse(readFileSync(path, "utf8"))
+  const [family] = config.connections
+  const share = (id, ref, access) => ({
+    id,
+    alias: id,
+    ref: JSON.stringify(["ical", family.id, ref]),
+    access: "agenda",
+    locations: false,
+    ...access,
+  })
+  const kept = share("Family", "feed")
+  const gone = share("Home", "gone", { locations: true })
+  config.profiles = [{ label: "personal", digest: "a".repeat(64), grants: [gone, kept] }]
+  writeFileSync(path, JSON.stringify(config))
+  const edit = (steps) => setup(env, steps, ["agent", "edit", "personal"])
+  const grants = () => JSON.parse(readFileSync(path, "utf8")).profiles[0].grants
+  return { edit, grants, kept, gone, work: config.connections[1] }
+}
+const moved = "Did its events move"
+
+test("a merged calendar hands its access to the one the owner picks", (t) => {
+  const { edit, grants, kept, work } = merged(t)
+  const r = edit([
+    [moved, down],
+    ["y/N", "y"],
+  ])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /Remove · Home.*Locations/)
+  assert.match(r.stdout, /Add · Work.*Locations/)
+  const [first, second] = grants()
+  assert.deepEqual(first, kept)
+  assert.notEqual(second.id, "Home")
+  assert.deepEqual(
+    { ...second, id: "" },
+    {
+      id: "",
+      alias: "Work",
+      ref: JSON.stringify(["ical", work.id, "feed"]),
+      access: "agenda",
+      locations: true,
+    },
+  )
+})
+
+test("a removed calendar shares nothing new by default and saves only after a yes", (t) => {
+  const { edit, grants, kept, gone } = merged(t)
+  const declined = edit([
+    [moved, down],
+    ["y/N", ""],
+  ])
+  assert.equal(declined.status, 2)
+  assert.deepEqual(grants(), [gone, kept])
+  const all = edit([
+    [moved, up],
+    [calendars, "\x1b"],
+  ])
+  assert.equal(all.status, 2)
+  assert.deepEqual(grants(), [gone, kept])
+  const removed = edit([
+    [moved, ""],
+    ["y/N", "y"],
+  ])
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr)
+  assert.deepEqual(grants(), [kept])
+})
+
+test("a rejected replacement link keeps the old link, connection and access", (t) => {
+  const env = fixture(t)
+  const dir = join(env.HOME, ".whenkit")
+  const path = join(dir, "grants.json")
+  const before = readFileSync(path, "utf8")
+  const link = join(dir, JSON.parse(before).connections[0].id + ".url")
+  writeFileSync(link, "https://example.invalid/OLD", { mode: 0o600 })
+  const connect = ["connect", "ical", "Family"]
+  const viaSetup = [
+    [menu, up.repeat(2)],
+    ["Which connection", down],
+    ["Replace link", ""],
+  ]
+  for (const [steps, args, status, message] of [
+    [[["y/N", ""]], connect, 2, /No changes saved/],
+    [
+      [
+        ["y/N", "y"],
+        ["press Enter.", "https://example.invalid/OLD"],
+      ],
+      connect,
+      2,
+      /already uses/,
+    ],
+    [
+      [
+        ["y/N", "y"],
+        ["press Enter.", "http://example.invalid/NEW"],
+      ],
+      connect,
+      4,
+      /Cannot verify/,
+    ],
+    [[...viaSetup, ["press Enter.", "http://example.invalid/NEW"]], ["setup"], 4, /Cannot verify/],
+  ]) {
+    const r = setup(env, steps, args)
+    assert.equal(r.status, status, r.stdout + r.stderr)
+    assert.match(r.stdout, message)
+    assert.doesNotMatch(r.stdout, /OLD|NEW/)
+    assert.equal(readFileSync(link, "utf8"), "https://example.invalid/OLD")
+    assert.equal(readFileSync(path, "utf8"), before)
+  }
+})
+
+test("calendars of an account that was added again come back with one yes", (t) => {
+  const env = fixture(t)
+  const path = join(env.HOME, ".whenkit", "grants.json")
+  const config = JSON.parse(readFileSync(path, "utf8"))
+  const grants = config.connections.map(({ id, name }) => ({
+    id: "cal_" + name,
+    alias: name,
+    ref: JSON.stringify(["ical", id, "before"]),
+    access: "agenda",
+    locations: true,
+  }))
+  config.profiles = [{ label: "personal", digest: "a".repeat(64), grants }]
+  writeFileSync(path, JSON.stringify(config))
+  const edit = (answer) => setup(env, [["same access?", answer]], ["agent", "edit", "personal"])
+  const saved = () => JSON.parse(readFileSync(path, "utf8")).profiles[0].grants
+  const r = edit("y")
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /Family.*Locations/)
+  assert.deepEqual(
+    saved(),
+    grants.map((g) => ({ ...g, ref: g.ref.replace("before", "feed") })),
+  )
+})
+
+test("setup offers to fix a lost connection and says when that fails", (t) => {
+  const env = fixture(t)
+  const path = join(env.HOME, ".whenkit", "grants.json")
+  const config = JSON.parse(readFileSync(path, "utf8"))
+  config.profiles = [
+    {
+      label: "claude",
+      client: "claude-code",
+      credential: randomUUID(),
+      digest: "a".repeat(64),
+      grants: [
+        {
+          id: "cal_1",
+          alias: "Work",
+          ref: JSON.stringify(["ical", config.connections[1].id, "feed"]),
+          access: "busy",
+          locations: false,
+        },
+      ],
+    },
+  ]
+  writeFileSync(path, JSON.stringify(config))
+  const before = readFileSync(path, "utf8")
+  // Claude Code is not installed here, so the repair cannot succeed.
+  const r = setup(env, [
+    [menu, ""],
+    ["Fix connection (entry missing)", ""],
+  ])
+  assert.equal(r.status, 4, r.stdout + r.stderr)
+  assert.match(r.stdout, /Could not update the whenkit entry in Claude Code/)
+  assert.equal(readFileSync(path, "utf8"), before)
+})

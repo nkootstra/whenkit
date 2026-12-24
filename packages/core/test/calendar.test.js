@@ -269,3 +269,24 @@ test("busy spans merge across calendars after clipping, regardless of provider o
     { start: "2026-12-22T10:00:00+01:00", end: "2026-12-22T11:30:00+01:00" },
   ])
 })
+
+test("an all-day birthday leaves the day free and is reported instead", async () => {
+  const birthday = {
+    calendarId: "b",
+    start: at("00:00"),
+    end: at("00:00") + 86400000,
+    blocksTime: false,
+    ignored: true,
+  }
+  const free = await run({ route: "free", durationMinutes: 30 }, [birthday])
+  assert.deepEqual(free.free, [
+    { start: "2026-12-22T09:00:00+01:00", end: "2026-12-22T12:00:00+01:00" },
+  ])
+  assert.deepEqual(free.ignoredAllDay, [
+    { start: "2026-12-22T00:00:00+01:00", end: "2026-12-23T00:00:00+01:00" },
+  ])
+  const events = await run({ route: "events" }, [birthday])
+  assert.deepEqual(events.busyOnly, [])
+  assert.equal(events.ignoredAllDay.length, 1)
+  assert.equal((await run({ route: "busy" }, [events[0]].filter(Boolean))).ignoredAllDay, undefined)
+})

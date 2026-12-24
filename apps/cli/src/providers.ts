@@ -5,6 +5,7 @@ import { ical, download } from "@whenkit/ical"
 import { Effect } from "effect"
 import { type Config, readSecret } from "./grants.js"
 import { ClientError } from "./errors.js"
+import { localZone } from "./zone.js"
 
 export const app = join(import.meta.dirname, "Whenkit.app")
 export function runWithProviders<A, E>(
@@ -20,7 +21,7 @@ export function runWithProviders<A, E>(
           ? eventKit(app)
           : ical({
               name: c.name,
-              zone: config.tz,
+              zone: localZone(),
               load: (signal) => download(readSecret(c.id), signal),
             }),
     })),

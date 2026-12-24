@@ -1,5 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill"
 import { inCalendarZone } from "@whenkit/core"
+import { localZone } from "./zone.js"
 import { ClientError, invalidOptions } from "./errors.js"
 import { isReadCommand, parseFlags, readCommands } from "./read-commands.js"
 
@@ -10,7 +11,7 @@ export function readInput(args: string[], now = Temporal.Now.instant()) {
   const values = parseFlags(command, flags)
   if (route === "calendars")
     return { command, route, query: new URLSearchParams(), json: values.json }
-  const tz = values.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const tz = values.tz ?? localZone()
   let local
   try {
     local = inCalendarZone(now, tz)

@@ -398,7 +398,7 @@ test("changing access keeps known calendars and never leaves an agent without on
       save(load())
       return [{ index: 0, access: "busy" }]
     }),
-    /Configuration changed/,
+    { code: "configuration_changed" },
   )
   assert.equal(
     JSON.stringify({ ...load(), revision: 0 }),
@@ -507,4 +507,39 @@ test("the window groups calendars by account and keeps equal names apart", () =>
   ])
   assert.match(rows[3].name, /^Work {2}\[[a-zA-Z0-9_-]{8}\]$/)
   assert.notEqual(rows[3].name, rows[4].name)
+})
+
+test("a dead or old entry is noticed and repaired without changing access", async (t) => {
+  t.mock.method(console, "error", () => {})
+  const { clientState, repairClient } = await import("../.test-dist/clients.js")
+  for (const client of ["claude-code", "codex"]) {
+    await connectClient(client, async () => [{ index: 0, access: "busy" }])
+    const profile = load().profiles.find((p) => p.client === client)
+    const file = credentialPath(profile.credential)
+    const good = entry(client)
+    const before = JSON.stringify(load())
+    const replace = (value) =>
+      writeFileSync(settings[client], JSON.stringify({ mcpServers: { whenkit: value } }))
+    assert.equal(await clientState(client, file), "connected")
+    assert.equal(await repairClient(client, file), false)
+    for (const [value, state] of [
+      [{ ...good, command: "/gone/node" }, "broken"],
+      [{ ...good, args: ["/gone/cli.js", "mcp"] }, "broken"],
+      [{ ...good, command: "npx", args: ["-y", "whenkit@0.1.0", "mcp"] }, "outdated"],
+      [undefined, "missing"],
+    ]) {
+      replace(value)
+      assert.equal(await clientState(client, file), state)
+      assert.equal(await repairClient(client, file), true)
+      assert.deepEqual(entry(client), good)
+    }
+    replace({ ...good, command: "npx", args: ["-y", "whenkit@99.0.0", "mcp"] })
+    assert.equal(await clientState(client, file), "connected")
+    // An entry with another credential belongs to someone else.
+    const other = { command: "/gone/node", args: [], env: { WHENKIT_TOKEN_FILE: "/other" } }
+    replace(other)
+    assert.equal(await repairClient(client, file), false)
+    assert.deepEqual(entry(client), other)
+    assert.equal(JSON.stringify(load()), before)
+  }
 })

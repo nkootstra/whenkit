@@ -20,12 +20,13 @@ export const calendarTools: readonly {
   {
     name: "get_busy_intervals",
     route: "busy",
-    description: "Read occupied intervals across selected calendars only.",
+    description:
+      "Read occupied intervals across selected calendars only. All-day birthdays and holidays are listed in ignoredAllDay and do not count as busy.",
   },
   {
     name: "find_free_time",
     route: "free",
     description:
-      "Find when the user is free. Covers selected calendars only. Say that the answer covers only the calendars shared with you. If the user is missing events, their calendar may not be connected: Whenkit sees Google or Outlook only after they add that account in System Settings → Internet Accounts, or add its iCal link in `npx whenkit@latest setup`. They must then share the new calendar in setup. Failed reads mean availability is unknown.",
+      "Find when the user is free. Covers selected calendars only. Say that the answer covers only the calendars shared with you. If the user is missing events, their calendar may not be connected: Whenkit sees Google or Outlook only after they add that account in System Settings → Internet Accounts, or add its iCal link in `npx whenkit@latest setup`. They must then share the new calendar in setup. All-day birthdays and holidays are listed in ignoredAllDay and do not count as busy. Mention one if it falls on a day you suggest. Pass on any notes. Failed reads mean availability is unknown.",
   },
 ]

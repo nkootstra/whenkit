@@ -1,8 +1,19 @@
+import { CalendarReader } from "@whenkit/core"
+import { Effect, Result } from "effect"
 import type { Endpoint } from "./protocol.js"
 import { ClientError } from "./errors.js"
 import { load, newOrExisting, credentialProfile } from "./grants.js"
+import {
+  editCommand,
+  listCalendars,
+  missingCalendar,
+  missingGrants,
+  unreadable,
+} from "./missing.js"
 import { runWithProviders } from "./providers.js"
+import { newCalendars } from "./seen.js"
 import { readProfile } from "./server.js"
+import { localZone } from "./zone.js"
 
 export async function directRead(
   file: string | undefined,
@@ -24,10 +35,21 @@ export async function directRead(
       "whenkit setup",
     )
   if (config.paused)
-    throw new ClientError("Calendar reads are paused.", 3, "paused", "whenkit resume")
-  const result = await runWithProviders(
+    throw new ClientError(
+      "Calendar reads are paused.",
+      3,
+      "paused",
+      "whenkit resume",
+      "The user paused calendar reads. Availability unknown. They can allow them again with `npx whenkit@latest resume` in a terminal.",
+    )
+  const [result, items] = await runWithProviders(
     config,
-    readProfile(profile, route, params, config.tz),
+    Effect.gen(function* () {
+      const result = yield* readProfile(profile, route, params, localZone())
+      if (result.error || route === "calendars") return [result, undefined] as const
+      const listed = yield* Effect.result(CalendarReader.use((r) => r.inventory))
+      return [result, Result.isSuccess(listed) ? listed.success : undefined] as const
+    }),
     signal,
   )
   if (result.error) {
@@ -37,6 +59,7 @@ export async function directRead(
         3,
         "forbidden",
         "whenkit calendars",
+        "Unknown calendar ID. Use the IDs from list_calendars, or leave calendars out to read all of them.",
       )
     if (result.error === "invalid_request")
       throw new ClientError("Invalid calendar query.", 2, "invalid_request", "whenkit --help")
@@ -46,8 +69,19 @@ export async function directRead(
         4,
         "too_large",
         "whenkit calendars",
+        "Too many results. Ask for fewer days or fewer calendars at a time.",
       )
-    throw new ClientError("Calendar read failed. Availability unknown.", 4, "coverage_incomplete")
+    const requested = params.get("calendars")?.split(",")
+    const grants = profile.grants.filter((g) => !requested || requested.includes(g.id))
+    const available = await listCalendars(config)
+    const missing = available ? missingGrants(grants, available) : []
+    if (missing.length) throw missingCalendar(missing, profile.label)
+    const { connection } = result
+    const failed = config.connections.find((c) => c.id === connection)
+    throw (
+      (failed && unreadable(failed, grants, available !== undefined)) ??
+      new ClientError("Calendar read failed. Availability unknown.", 4, "coverage_incomplete")
+    )
   }
   const current = load()
   if (current.paused || current.revision !== config.revision)
@@ -57,5 +91,25 @@ export async function directRead(
       "access_changed",
       "whenkit calendars",
     )
-  return result.data
+  const added = items ? newCalendars(config, profile, items).length : 0
+  if (!added || "calendars" in result.data) return result.data
+  const subject = added === 1 ? "1 calendar" : added + " calendars"
+  const events = added === 1 ? "Its events are" : "Their events are"
+  return {
+    ...result.data,
+    notes: [
+      file === undefined
+        ? subject +
+          " added since you chose what to show. " +
+          events +
+          " missing here. Run " +
+          editCommand(profile.label) +
+          " to choose again."
+        : "The user added " +
+          subject +
+          " that you cannot see. " +
+          events +
+          " missing here. Tell them they can share it, or stop this note, with `npx whenkit@latest setup`.",
+    ],
+  }
 }

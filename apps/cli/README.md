@@ -160,7 +160,7 @@ The list shows the last 50 events that agents added, when they changed, which da
 
 ### Without asking each time
 
-For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 10 times an hour. Each event in a list counts. After that, Whenkit asks again. It also asks if you edited the event or if the event has guests.
+For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 10 times an hour. Each event in a list counts. After that, Whenkit asks again. It also asks if you edited the event, if it has guests or if that date of a repeating event was changed before.
 
 Turn this on only for an agent you trust. A website, email or file the agent reads could trick it into adding something. The signed app keeps your approval in the macOS keychain, so editing the Whenkit settings is not enough to turn this on. While it is on, another program running under your account could use the same approval, and the hourly limit would not stop it.
 

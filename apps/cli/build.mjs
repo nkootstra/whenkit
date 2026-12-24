@@ -34,11 +34,12 @@ const folders = new Set(
 )
 const notices = [...folders].map((folder) => {
   const { name, version, license } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"))
-  const file = readdirSync(folder).find((f) => /^licen[cs]e/i.test(f))
+  const files = readdirSync(folder)
+  const file = files.find((f) => /^licen[cs]e/i.test(f))
+  const adapted = files.filter((f) => /^(third.?party|notice)/i.test(f))
   if (!file || !license) throw Error("No license text for " + name)
-  return [name + " " + version + " (" + license + ")", "", readFileSync(join(folder, file), "utf8")]
-    .join("\n")
-    .trim()
+  const texts = [file, ...adapted].map((f) => readFileSync(join(folder, f), "utf8").trim())
+  return [name + " " + version + " (" + license + ")", ...texts].join("\n\n").trim()
 })
 writeFileSync(
   "dist/THIRD-PARTY-NOTICES.txt",

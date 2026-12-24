@@ -455,6 +455,35 @@ test("one date, later dates and the whole series can change", async () => {
   })
 })
 
+test("a series that changed halfway stays under control and says so", async (t) => {
+  const { id } = await added({ repeat: { every: "week" } })
+  const parts = [{ seal: "second" }]
+  const half = async (status) =>
+    JSON.stringify({
+      v: 1,
+      status: status === "removed" ? status : "changed",
+      receipt: { seal: "one" },
+      parts,
+      partial: true,
+    })
+  const input = { id, title: "Diving", date: "2099-01-08", later: true }
+  const changed = await changeEvent(file, input, undefined, half)
+  assert.match(changed.note, /did not update every date/)
+  await removeEvent(file, { id, date: "2099-01-15" }, undefined, half.bind(null, "removed"))
+  const log = t.mock.method(console, "log", () => {})
+  t.mock.method(console, "error", () => {})
+  await addedCommand(["added"], false, true)
+  const lines = log.mock.calls.map((c) => c.arguments[0])
+  assert.ok(lines.some((l) => /^  From .*8.*2099.*: now “Diving”$/.test(l)))
+  assert.ok(lines.some((l) => /^  .*15.*2099.*: cancelled$/.test(l)))
+  let request
+  await removeEvent(file, { id }, undefined, async (raw) => {
+    request = JSON.parse(raw)
+    return reply("removed")
+  })
+  assert.deepEqual(request.parts, parts)
+})
+
 test("several events share one window, and the user can leave some out", async () => {
   const list = ["A", "B", "C"].map((title) => ({ ...event, title }))
   let request

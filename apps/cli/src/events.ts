@@ -262,6 +262,7 @@ const reply = z.object({
   results: z.array(z.object({ added: z.boolean(), receipt: z.unknown().optional() })).optional(),
   parts: z.array(z.unknown()).optional(),
   gone: z.boolean().optional(),
+  partial: z.boolean().optional(),
 })
 type Ask = (request: string, signal?: AbortSignal) => Promise<string>
 // The open reader can do what needs no window. Everything else gets a process of its own.
@@ -304,16 +305,20 @@ function silentNow(grant: Grant, agent: string, actions = 1): { silent?: true; l
     return {}
   }
 }
-const outcome = (silent: boolean | undefined, limited: boolean | undefined) => ({
+const outcome = (silent: boolean | undefined, limited: boolean | undefined, partial?: boolean) => ({
   approvedInWindow: !silent,
-  ...(limited
+  ...(partial
     ? {
-        note:
-          "Whenkit asked the user, because it makes at most " +
-          hourly +
-          " changes an hour without asking.",
+        note: "The change is saved, but Apple Calendar did not update every date of the series. Check the dates with list_events and tell the user which ones are wrong.",
       }
-    : {}),
+    : limited
+      ? {
+          note:
+            "Whenkit asked the user, because it makes at most " +
+            hourly +
+            " changes an hour without asking.",
+        }
+      : {}),
 })
 async function record(change: (events: Entry[]) => void) {
   try {
@@ -575,7 +580,7 @@ async function apply(
   ask: Ask,
   signal?: AbortSignal,
 ) {
-  const { status, receipt, parts, silent, gone } = await send(
+  const { status, receipt, parts, silent, gone, partial } = await send(
     ask,
     { ...request, receipt: entry.receipt, parts: entry.parts },
     signal,
@@ -600,7 +605,7 @@ async function apply(
     })
   })
   if (status === "missing") throw notChanged(status)
-  return silent
+  return { silent, partial }
 }
 
 const previousDay = (date: string) => new Date(Date.parse(date) - day).toISOString().slice(0, 10)
@@ -652,7 +657,7 @@ export const changeEvent = (
     }
     const mode = silentNow(grant, agent)
     const title = details.title ?? entry.title
-    const silent = await apply(
+    const { silent, partial } = await apply(
       entry,
       {
         action: "change",
@@ -688,7 +693,7 @@ export const changeEvent = (
       end: to,
       ...(date ? { date } : {}),
       ...(later ? { later } : {}),
-      ...outcome(silent, mode.limited),
+      ...outcome(silent, mode.limited, partial),
     }
   })
 
@@ -717,7 +722,7 @@ export const removeEvent = (
     const entry = find(id, (e) => e.agent === agent && e.ref === grant.ref)
     checkDate(entry, date, later)
     const mode = silentNow(grant, agent)
-    const silent = await apply(
+    const { silent, partial } = await apply(
       entry,
       {
         action: "remove",
@@ -743,7 +748,7 @@ export const removeEvent = (
       id,
       ...(date ? { date } : {}),
       ...(later ? { later } : {}),
-      ...outcome(silent, mode.limited),
+      ...outcome(silent, mode.limited, partial),
     }
   })
 
@@ -831,13 +836,14 @@ export async function addedCommand(
   if (json) {
     console.log(
       JSON.stringify({
-        events: events.map(({ id, label, title, start, end, repeat, removed, log }) => ({
+        events: events.map(({ id, label, title, start, end, repeat, dates, removed, log }) => ({
           id,
           agent: label,
           title,
           start,
           end,
           ...(repeat ? { repeat } : {}),
+          ...(dates?.length ? { changedDates: dates } : {}),
           removed: Boolean(removed),
           log,
         })),
@@ -849,14 +855,14 @@ export async function addedCommand(
   const format = (options: Intl.DateTimeFormatOptions, zone = localZone()) =>
     new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone })
   const time = format({ dateStyle: "medium", timeStyle: "short" })
-  for (const { id, label, title, start, repeat, removed, log } of events) {
-    const at = isDay(start)
-      ? format({ dateStyle: "medium" }, "UTC").format(Date.parse(start)) + ", all day"
-      : time.format(Date.parse(start))
+  const onDay = (date: string) => format({ dateStyle: "medium" }, "UTC").format(Date.parse(date))
+  const when = (start: string) =>
+    isDay(start) ? onDay(start) + ", all day" : time.format(Date.parse(start))
+  for (const { id, label, title, start, repeat, dates, removed, log } of events) {
     console.log(
       [
         id,
-        at + (repeat ? ", repeats" : ""),
+        when(start) + (repeat ? ", repeats" : ""),
         text(title),
         ...(removed
           ? [log.some((l) => l.action === "removed") ? "Removed" : "Deleted in Calendar"]
@@ -872,6 +878,17 @@ export async function addedCommand(
           (l.by === "owner" ? " by you" : " by " + text(label)) +
           (l.silent ? ", without asking" : ""),
       )
+    if (removed) continue
+    for (const d of dates ?? []) {
+      const now = [d.start && when(d.start), d.title && "“" + text(d.title) + "”"]
+      console.log(
+        "  " +
+          (d.later ? "From " : "") +
+          onDay(d.date) +
+          ": " +
+          (d.removed ? "cancelled" : "now " + now.filter(Boolean).join(", ")),
+      )
+    }
   }
   if (events.some((e) => !e.removed))
     console.error("\nTo remove one, run " + cli + " added remove ID.")

@@ -9,7 +9,7 @@
 - Repeat an event on a weekday of the month, such as the last Friday, and add events in another time zone, such as a flight.
 - Let agents search events by name up to 400 days ahead. Calendars shared as Busy times are never searched.
 - Let agents look for free time within working hours, on chosen weekdays and with travel time around your events.
-- Show in `whenkit added` who removed an event, and tell agents when the hourly limit is why you were asked.
+- Show in `whenkit added` which dates of a series changed and who removed an event, and tell agents when the hourly limit is why you were asked.
 - Read calendar names and events with long text that failed before.
 - Tell agents how you can turn on adding events, instead of saying that Whenkit cannot do it.
 

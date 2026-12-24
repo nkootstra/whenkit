@@ -156,7 +156,7 @@ whenkit added
 whenkit added remove evt_1a2b3c4d
 ```
 
-The list shows the last 50 events that agents added, when they changed, who removed them and whether you were asked. Removing one opens a window to confirm. Whenkit keeps the titles and times of these events in `~/.whenkit/added.json`, which only your account can read.
+The list shows the last 50 events that agents added, when they changed, which dates of a series differ, who removed them and whether you were asked. Removing one opens a window to confirm. Whenkit keeps the titles and times of these events in `~/.whenkit/added.json`, which only your account can read.
 
 ### Without asking each time
 

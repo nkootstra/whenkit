@@ -1,6 +1,6 @@
 import { Effect, Layer, Schema, Semaphore, Option } from "effect"
 import { CalendarReader, CalendarResult, ReadError } from "@whenkit/core"
-import { Bridge } from "./reader.js"
+import { Bridge, Unsent } from "./reader.js"
 export { launch } from "./companion.js"
 
 const Key = Schema.Struct({ source: Schema.NonEmptyString, calendar: Schema.NonEmptyString })
@@ -73,6 +73,7 @@ function reader(bridge: Bridge) {
         op: "query",
         from: window.from,
         to: window.to,
+        ...(window.search ? { search: window.search } : {}),
         selections: items,
       })
       if (!results || results.length !== byId.size) return yield* incomplete()
@@ -102,16 +103,24 @@ function reader(bridge: Bridge) {
   // For changes that need no window. The app answers "ask" when one does.
   const change = (op: "add" | "change", request: object, signal?: AbortSignal) =>
     Effect.runPromise(
-      Effect.tryPromise((signal) => bridge.request({ op, [op]: request }, signal, true)).pipe(
-        serial.withPermits(1),
-      ),
+      Effect.tryPromise({
+        try: (signal) => bridge.request({ op, [op]: request }, signal, true),
+        catch: (error) => error,
+      }).pipe(serial.withPermits(1)),
       { signal },
-    ).then(({ id, frame }) => {
-      const response = JSON.parse(frame)
-      if (response.v !== 1 || response.id !== id || response.status !== "ok" || !response.reply)
-        throw Error("Invalid companion reply")
-      return JSON.stringify(response.reply)
-    })
+    ).then(
+      ({ id, frame }) => {
+        const response = JSON.parse(frame)
+        if (response.v !== 1 || response.id !== id || response.status !== "ok" || !response.reply)
+          throw Error("Invalid companion reply")
+        return JSON.stringify(response.reply)
+      },
+      (error) => {
+        // Nothing reached the calendar, so the caller can still try with a process of its own.
+        if (error instanceof Unsent) return JSON.stringify({ v: 1, status: "ask" })
+        throw error
+      },
+    )
   return { calendars, change }
 }
 

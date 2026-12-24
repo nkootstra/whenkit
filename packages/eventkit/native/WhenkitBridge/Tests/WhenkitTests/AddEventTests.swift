@@ -208,6 +208,13 @@ private final class Store: EKEventStore {
     #expect(store.saved.isEmpty)
 }
 
+@MainActor @Test func oneEventAnswersWithoutAList() {
+    let store = Store()
+    let reply = store.suggestion.add(store: store, access: { "fullAccess" }, run: { _ in .alertFirstButtonReturn })
+    // Version 0.3 refuses a long reply after the event is already saved.
+    #expect(reply.status == "added" && reply.results == nil)
+}
+
 @Test func olderSessionsStillSendOneEventWithoutAList() throws {
     let old = #"{"client":"Claude Code","calendar":{"source":"s","calendar":"c"},"title":"Dentist","start":1,"end":2,"agent":"a"}"#
     let request = try JSONDecoder().decode(Suggestion.self, from: Data(old.utf8))

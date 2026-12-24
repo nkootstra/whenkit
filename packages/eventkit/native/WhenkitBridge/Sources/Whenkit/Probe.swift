@@ -43,6 +43,8 @@ struct Reply: Encodable {
     var parts: [Receipt]? = nil
     // Nothing is left of the event.
     var gone: Bool? = nil
+    // The main change is saved, but some dates of the series could not follow.
+    var partial: Bool? = nil
 }
 
 func permission() -> String {

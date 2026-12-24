@@ -168,6 +168,10 @@ private final class Series: EKEventStore {
         return event
     }
     var log = [String]()
+    // Fails every step after this many.
+    var steps = Int.max
+    // Apple Calendar can leave a moved date behind when a series ends.
+    var keepsMoved = false
     private func note(_ action: String, _ event: EKEvent, _ span: EKSpan) {
         log.append("\(action) \(Calendar.current.component(.day, from: event.startDate)) \(span == .thisEvent ? "one" : "later")")
     }
@@ -178,10 +182,14 @@ private final class Series: EKEventStore {
         NSPredicate { event, _ in (event as? EKEvent).map { $0.startDate >= startDate && $0.startDate < endDate } ?? false }
     }
     override func events(matching predicate: NSPredicate) -> [EKEvent] { dates.filter { predicate.evaluate(with: $0) } }
-    override func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws { note("save", event, span) }
+    override func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws {
+        if log.count >= steps { throw ReadFailure.incomplete }
+        note("save", event, span)
+    }
     override func remove(_ event: EKEvent, span: EKSpan, commit: Bool) throws {
+        if log.count >= steps { throw ReadFailure.incomplete }
         note("remove", event, span)
-        dates.removeAll { $0 === event || (span == .futureEvents && $0.startDate > event.startDate) }
+        dates.removeAll { $0 === event || (span == .futureEvents && $0.startDate > event.startDate && !(keepsMoved && $0.isDetached)) }
     }
 
     func request(_ action: Change.Action, date: String? = nil, later: Bool? = nil) -> Change {
@@ -221,6 +229,23 @@ private final class Series: EKEventStore {
     #expect(reply.status == "removed" && reply.gone == nil && store.dates.count == 1)
     #expect(store.log.first == "remove 11 later")
     #expect(store.answer(store.request(.remove)).gone == true && store.dates.isEmpty)
+}
+
+@MainActor @Test func aSeriesThatChangedHalfwayIsNotCalledUnchanged() {
+    let store = Series()
+    store.dates[3].title = "Moved"
+    var rename = store.request(.change, date: "2027-03-11", later: true)
+    rename.title = "Diving"
+    store.steps = 0
+    #expect(store.answer(rename).status == "failed" && store.log.isEmpty)
+    let other = Series()
+    var move = other.request(.remove, date: "2027-03-11", later: true)
+    other.dates[3].title = "Moved"
+    other.keepsMoved = true
+    other.steps = 1
+    move.silent = true
+    let reply = other.answer(move)
+    #expect(reply.status == "removed" && reply.partial == true && reply.receipt != nil)
 }
 
 @MainActor @Test func anEditedDateAsksEvenInSilentMode() {

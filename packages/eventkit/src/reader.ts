@@ -44,6 +44,8 @@ async function connect(app: string, signal: AbortSignal) {
 }
 
 class Disconnected extends Error {}
+// The reader did not start, so it never got the request.
+export class Unsent extends Error {}
 
 function exchange(socket: Socket, request: string, patience: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -127,7 +129,11 @@ export class Bridge {
     signal: AbortSignal,
     patience: number,
   ) {
-    const socket = open ?? (await connect(this.app, signal))
+    const socket =
+      open ??
+      (await connect(this.app, signal).catch((cause) => {
+        throw new Unsent("Reader unavailable", { cause })
+      }))
     const abort = () => socket.destroy()
     try {
       signal.throwIfAborted()

@@ -159,7 +159,9 @@ struct Suggestion: Decodable {
             Saved(added: made[index] != nil,
                   receipt: made[index].flatMap { event in agent.flatMap { Receipt.issue(for: event, agent: $0) } })
         }
-        return Reply(status: "added", receipt: events.count == 1 ? results[0].receipt : nil, results: results)
+        // Versions before 0.4 add one event and refuse a long reply, so do not send its receipt twice.
+        if results.count == 1 { return Reply(status: "added", receipt: results[0].receipt) }
+        return Reply(status: "added", results: results)
     }
 
     // The command removes its request when it stops waiting. Close the window then, so a late

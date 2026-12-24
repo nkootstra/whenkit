@@ -45,6 +45,12 @@ test("the adapter enforces grants and revocation on an open reader connection", 
   response = batch(meeting)
   assert.deepEqual(await runtime.runPromise(query), response.results)
   assert.deepEqual(requests[1].selections, [{ id: "a", key, agenda: false, locations: false }])
+  assert.equal("search" in requests[1], false)
+  // Only the app filters Apple calendars, so it has to get the words.
+  await runtime.runPromise(
+    reader.query({ from: 0, to: 2000, tz: "UTC", search: "dentist" }, [selection]),
+  )
+  assert.equal(requests[2].search, "dentist")
   for (const invalid of [
     { ...batch(meeting), calendars: [] },
     batch({ ...meeting, startDate: "2026-01-02", endDate: "2026-01-03" }),

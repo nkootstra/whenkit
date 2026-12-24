@@ -168,24 +168,30 @@ struct Change: Decodable {
         let parts = others(than: event, in: series).compactMap { Receipt.issue(for: $0, agent: receipt.agent, key: key) }
         let (from, old) = (single || !event.hasRecurrenceRules ? nil : event.startDate, event.title)
         let skipped = skips(event, time, rules, in: store)
-        do {
-            try apply(to: event, time, rules, in: store)
-            try skipped(event)
-            for part in parts { if let part = part.find(in: store) { try apply(to: part, nil, nil, in: store) } }
-            // A date that was moved before can stay behind on its own when the series is split.
-            if let from { for left in rest(of: event, after: from, in: store) where action == .remove || left.title == old { try edit(left, in: store) } }
-        } catch {
+        do { try apply(to: event, time, rules, in: store) } catch {
             store.reset()
             return Reply(status: "failed")
         }
         // The first date can be the one that changed, and that is what a receipt describes.
         var left = receipts
         if action == .change, let new = Receipt.issue(for: event, agent: receipt.agent, key: key), !event.isDetached { left.append(new) }
+        // EventKit shows the new dates only after saving, so what follows cannot be part of the same save.
+        // If it fails, the change still happened, and without these receipts nobody could undo it.
+        var partial: Bool?
+        do {
+            try skipped(event)
+            for part in parts { if let part = part.find(in: store) { try apply(to: part, nil, nil, in: store) } }
+            // A date that was moved before can stay behind on its own when the series is split.
+            if let from { for left in rest(of: event, after: from, in: store) where action == .remove || left.title == old { try edit(left, in: store) } }
+        } catch {
+            store.reset()
+            partial = true
+        }
         var seen = Set<String?>()
         let issued = left.compactMap { $0.find(in: store) }.filter { seen.insert(Receipt.series($0.eventIdentifier)).inserted }
             .compactMap { Receipt.issue(for: $0, agent: receipt.agent, key: key) }
         return Reply(status: action == .remove ? "removed" : "changed", receipt: issued.first,
-                     parts: issued.count > 1 ? Array(issued.dropFirst()) : nil, gone: issued.isEmpty ? true : nil)
+                     parts: issued.count > 1 ? Array(issued.dropFirst()) : nil, gone: issued.isEmpty ? true : nil, partial: partial)
     }
 
     private func rest(of event: EKEvent, after start: Date, in store: EKEventStore) -> [EKEvent] {

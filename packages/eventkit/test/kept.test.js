@@ -11,8 +11,10 @@ import { CalendarReader } from "@whenkit/core"
 test("a kept reader serves several calls, survives its app closing and never repeats a change", async (t) => {
   const peers = []
   const requests = []
+  let broken = false
   const original = childProcess.execFile
   childProcess.execFile = (command, args, ...rest) => {
+    if (broken) return rest.at(-1)(Error("No reader"))
     if (command === "/usr/bin/open") {
       const socket = connect(args.at(-1))
       peers.push(socket)
@@ -49,4 +51,8 @@ test("a kept reader serves several calls, survives its app closing and never rep
   await once(peers[1], "close")
   await list()
   assert.equal(peers.length, 3)
+  // A reader that never started cannot have changed anything, so a window is still possible.
+  await once(peers[2], "close")
+  broken = true
+  assert.equal(JSON.parse(await change("add", {})).status, "ask")
 })

@@ -11,9 +11,26 @@ export const weekdays = Weekday.options
 export const Repeat = z.strictObject({
   every: z.enum(["day", "week", "month", "year"]),
   interval: z.int().min(1).max(99).optional().describe("2 with week means every other week."),
-  on: z.array(Weekday).nonempty().optional().describe("Only with week."),
+  on: z
+    .array(Weekday)
+    .nonempty()
+    .optional()
+    .describe("Days of the week. With month, one day together with nth."),
+  nth: z
+    .enum(["first", "second", "third", "fourth", "last"])
+    .optional()
+    .describe("Only with month and on, such as last with fri for the last Friday."),
   until: z.iso.date().optional().describe("Last day."),
   times: z.int().min(1).max(365).optional(),
+})
+
+export const DateChange = z.object({
+  date: z.string(),
+  later: z.boolean().optional().describe("This date and every later one."),
+  removed: z.boolean().optional(),
+  title: z.string().optional(),
+  start: z.string().optional(),
+  end: z.string().optional(),
 })
 
 // What Whenkit added, for the owner's list and for changes later. It stays on this computer.
@@ -26,16 +43,22 @@ const Entry = z.object({
   // The request it came from, so a repeated run finds it again.
   key: z.string(),
   receipt: z.unknown().optional(),
+  // Later parts of a series that changed from some date on.
+  parts: z.array(z.unknown()).optional(),
   title: z.string(),
   start: z.string(),
   end: z.string(),
   repeat: Repeat.optional(),
+  timeZone: z.string().optional(),
+  // What changed for one date of a series, or from that date on.
+  dates: z.array(DateChange).optional(),
   removed: z.enum(["agent", "owner"]).optional(),
   log: z.array(
     z.object({
       at: z.number(),
       action: z.enum(["added", "changed", "removed"]),
       silent: z.boolean().optional(),
+      by: z.literal("owner").optional(),
     }),
   ),
 })

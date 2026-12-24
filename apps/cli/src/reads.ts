@@ -71,7 +71,10 @@ export function readInput(args: string[], now = Temporal.Now.instant()) {
       return minutes
     }
     query.set("durationMinutes", String(duration("duration")))
-    if (values.buffer !== undefined) buffer = duration("buffer")
+    if (values.buffer !== undefined) {
+      buffer = duration("buffer")
+      query.set("bufferMinutes", String(buffer))
+    }
   }
   return { command, route, query, json: values.json, buffer }
 }

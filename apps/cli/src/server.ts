@@ -8,7 +8,7 @@ import { type Config, digest, load, socketPath } from "./grants.js"
 import { publicGrant } from "./access.js"
 import { localZone } from "./zone.js"
 
-import { host, port, origin, responses } from "./protocol.js"
+import { host, port, origin, responses, toolFields } from "./protocol.js"
 const errors = { invalid_request: 400, forbidden: 403, too_large: 422, coverage_incomplete: 503 }
 
 function instant(value: string | null) {
@@ -22,15 +22,23 @@ function instant(value: string | null) {
 }
 
 function query(route: Route, params: URLSearchParams, tz: string): Query {
-  const duration = params.get("durationMinutes")
+  const whole = (name: string) => {
+    const value = params.get(name)
+    return value === null ? undefined : /^\d+$/.test(value) ? Number(value) : NaN
+  }
   return {
     route,
     from: instant(params.get("from")),
     to: instant(params.get("to")),
     tz: params.get("tz") ?? tz,
     calendars: params.get("calendars")?.split(","),
-    durationMinutes:
-      duration === null ? undefined : /^\d+$/.test(duration) ? Number(duration) : NaN,
+    durationMinutes: whole("durationMinutes"),
+    bufferMinutes: whole("bufferMinutes"),
+    limit: whole("limit"),
+    between: params.get("between") ?? undefined,
+    // The core checks the names.
+    weekdays: params.get("weekdays")?.split(",") as Query["weekdays"],
+    search: params.get("search") ?? undefined,
   }
 }
 
@@ -63,10 +71,7 @@ export const readProfile = Effect.fn("Whenkit.readProfile")(function* (
     if (route !== "events" && route !== "free" && route !== "busy")
       return { error: "not_found" } as const
     for (const key of params.keys()) {
-      if (
-        !["from", "to", "tz", "calendars", "durationMinutes"].includes(key) ||
-        params.getAll(key).length !== 1
-      )
+      if (!Object.hasOwn(toolFields[route], key) || params.getAll(key).length !== 1)
         return { error: "invalid_request" } as const
     }
     const result = yield* Effect.result(read(profile.grants, query(route, params, tz)))

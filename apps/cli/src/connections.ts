@@ -341,7 +341,8 @@ function agentLabel(id: ClientId, profile?: Config["profiles"][number]) {
     (modes.size === 1 ? accessChoice(mode).title : "Mixed access") +
     " on " +
     count +
-    (count === 1 ? " calendar" : " calendars")
+    (count === 1 ? " calendar" : " calendars") +
+    (profile.grants.some((g) => g.write) ? "  ·  adds events" : "")
   )
 }
 export function setupChoices(config: Config, appleAvailable: boolean) {
@@ -353,12 +354,12 @@ export function setupChoices(config: Config, appleAvailable: boolean) {
 
 function eventChoices(grants: Config["profiles"][number]["grants"]) {
   const grant = grants.find((g) => g.write)
-  if (!grant) return [{ title: "Let it suggest events…", value: "events" }]
+  if (!grant) return [{ title: "Let it add events…", value: "events" }]
   return [
     grant.silent
       ? { title: "Ask before adding events", value: "ask" }
       : { title: "Add events without asking…", value: "silent" },
-    { title: "Stop event suggestions", value: "stop" },
+    { title: "Stop adding events", value: "stop" },
   ]
 }
 

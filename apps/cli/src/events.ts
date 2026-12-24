@@ -5,6 +5,7 @@ import { z } from "zod"
 import { nativeApproval } from "./access.js"
 import { clientTitle } from "./clients.js"
 import {
+  DateChange,
   newId,
   readAdded,
   Repeat,
@@ -18,14 +19,20 @@ import { cli } from "./invocation.js"
 import { localZone } from "./zone.js"
 import { credentialProfile, load, newOrExisting, save, type Config } from "./grants.js"
 import { choose } from "./prompt.js"
-import { app, inventory } from "./providers.js"
+import { app, inventory, quickChange } from "./providers.js"
 import { displayCalendar, text } from "./render.js"
 
 const instant = z.iso.datetime({ offset: true })
 const when = z.union([instant, z.iso.date()])
 const optionalFields = {
   location: z.string().max(200).optional(),
-  notes: z.string().max(1000).optional().describe("Shown to the user before they decide."),
+  notes: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe(
+      "Saved in the user's calendar. Only what they need during the event, such as a code or what to bring. Never your own remarks, assumptions or progress. Tell those in chat.",
+    ),
   reminder: z.int().min(0).max(40320).optional().describe("Minutes before the start."),
 }
 const startText = "RFC 3339 with offset, or a date such as 2026-12-30 for an all-day event."
@@ -36,6 +43,22 @@ export const eventFields = {
   end: when.describe(endText),
   ...optionalFields,
   repeat: Repeat.optional().describe("Set until or times unless the user wants no end."),
+  timeZone: z
+    .string()
+    .max(60)
+    .optional()
+    .describe(
+      "Only for an event that follows the clock of another place, such as America/New_York for a weekly call at 9:00 in New York. Without it, the event follows the user's own time zone.",
+    ),
+}
+const mostEvents = 20
+export const batchFields = { events: z.array(z.strictObject(eventFields)).min(1).max(mostEvents) }
+const dateFields = {
+  date: z.iso
+    .date()
+    .optional()
+    .describe("One date of a repeating event, as list_events shows it. The other dates stay."),
+  later: z.boolean().optional().describe("With date: this date and every later one."),
 }
 export const changeFields = {
   id: z.string().max(40).describe("From add_event or list_added_events."),
@@ -43,13 +66,21 @@ export const changeFields = {
   start: when.optional().describe(startText + " Without end, the length stays the same."),
   end: when.optional().describe(endText),
   ...optionalFields,
+  repeat: Repeat.optional().describe("A new pattern or end for the series. Replaces the old one."),
+  ...dateFields,
 }
-export const removeFields = { id: changeFields.id }
+export const removeFields = { id: changeFields.id, ...dateFields }
 const Suggestion = z.strictObject(eventFields)
 const Change = z.strictObject(changeFields)
+const Removal = z.strictObject(removeFields)
+type Removal = z.infer<typeof Removal>
 export type Suggestion = z.infer<typeof Suggestion>
 export type Change = z.infer<typeof Change>
 const summary = { id: z.string(), title: z.string(), start: z.string(), end: z.string() }
+const how = {
+  approvedInWindow: z.boolean().optional().describe("False if the user was not asked."),
+  note: z.string().optional().describe("Tell the user."),
+}
 export const eventResult = {
   added: z.literal(true),
   id: z.string().optional(),
@@ -57,11 +88,42 @@ export const eventResult = {
   calendar: z.string(),
   start: z.string(),
   end: z.string(),
+  ...how,
 }
-export const changeResult = { changed: z.literal(true), ...summary }
-export const removeResult = { removed: z.literal(true), id: z.string() }
+export const batchResult = {
+  calendar: z.string(),
+  events: z.array(
+    z.object({
+      title: z.string(),
+      added: z.boolean().describe("False if the user left this one out."),
+      id: z.string().optional(),
+      alreadyAdded: z.literal(true).optional(),
+      start: z.string(),
+      end: z.string(),
+    }),
+  ),
+  ...how,
+}
+const scope = {
+  date: z.string().optional(),
+  later: z.boolean().optional().describe("The date and every later one."),
+}
+export const changeResult = { changed: z.literal(true), ...summary, ...scope, ...how }
+export const removeResult = { removed: z.literal(true), id: z.string(), ...scope, ...how }
 export const listResult = {
-  events: z.array(z.object({ ...summary, calendar: z.string(), repeat: Repeat.optional() })),
+  events: z.array(
+    z.object({
+      ...summary,
+      calendar: z.string(),
+      repeat: Repeat.optional(),
+      timeZone: z.string().optional(),
+      changedDates: z.array(DateChange).optional(),
+      addedAt: z.string().optional(),
+      changedAt: z.string().optional(),
+      removedAt: z.string().optional(),
+      removedBy: z.enum(["you", "user"]).optional(),
+    }),
+  ),
 }
 
 type Profile = Config["profiles"][number]
@@ -82,8 +144,8 @@ const invalid = (message: string) => new ClientError(message, 2, "invalid_event"
 const clean = (value?: string) => value && text(value).replace(/\s+/g, " ").trim()
 const day = 86400000
 const isDay = (value: string) => !value.includes("T")
-const today = (now: number) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: localZone() }).format(now)
+const today = (now: number, zone = localZone()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now)
 
 function prepareTime(start: string, end: string, now: number, repeating = false) {
   if (isDay(start) !== isDay(end)) throw invalid("Use dates for both start and end, or times.")
@@ -101,7 +163,12 @@ function prepareTime(start: string, end: string, now: number, repeating = false)
   return { start: from, end: to }
 }
 
-function prepareDetails({ title, location, notes, reminder }: Omit<Partial<Suggestion>, "repeat">) {
+function prepareDetails({
+  title,
+  location,
+  notes,
+  reminder,
+}: Omit<Partial<Suggestion>, "repeat" | "timeZone">) {
   const name = clean(title)
   if (title !== undefined && !name) throw invalid("Give the event a title.")
   const place = clean(location)
@@ -114,33 +181,62 @@ function prepareDetails({ title, location, notes, reminder }: Omit<Partial<Sugge
   }
 }
 
-function prepareRepeat(repeat: z.infer<typeof Repeat>, start: string, now: number) {
-  const { every, interval, on, until, times } = repeat
-  const first = isDay(start) ? start : today(Date.parse(start))
+const ordinals = { first: 1, second: 2, third: 3, fourth: 4, last: -1 }
+function prepareRepeat(
+  repeat: z.infer<typeof Repeat>,
+  start: string,
+  now: number,
+  zone?: string,
+  begun = false,
+) {
+  const { every, interval, on, nth, until, times } = repeat
+  const first = isDay(start) ? start : today(Date.parse(start), zone)
   if (until && times) throw invalid("Set either until or times, not both.")
-  if (until && (until < first || until < today(now)))
+  if (until && (until < first || (!begun && until < today(now))))
     throw invalid("The last day of the repeat must be later.")
-  if (on && every !== "week") throw invalid("Use on only with every week.")
+  if (nth ? every !== "month" || on?.length !== 1 : on && every !== "week")
+    throw invalid("Use on with every week. With every month, give one day and nth.")
   const days = on && [...new Set(on)].map((d) => weekdays.indexOf(d)).sort()
+  const date = new Date(first)
   // Calendars show the first event even if its day is not in the list.
-  if (days && !days.includes(new Date(first).getUTCDay()))
+  if (days && !days.includes(date.getUTCDay()))
     throw invalid("Start on one of the days it repeats.")
+  if (nth) {
+    const week = Math.ceil(date.getUTCDate() / 7)
+    const last = new Date(date.getTime() + 7 * day).getUTCMonth() !== date.getUTCMonth()
+    if (nth === "last" ? !last : week !== ordinals[nth])
+      throw invalid("Start on the " + nth + " " + on?.[0] + " of a month.")
+  }
   return {
     every,
     ...(interval ? { interval } : {}),
     ...(days ? { on: days.map((d) => d + 1) } : {}),
+    ...(nth ? { nth: ordinals[nth] } : {}),
     ...(until ? { until } : {}),
     ...(times ? { times } : {}),
   }
 }
 
+function prepareZone(zone: string | undefined, start: string) {
+  if (!zone) return {}
+  if (isDay(start)) throw invalid("A whole day has no time zone. Leave timeZone out.")
+  try {
+    if (/^[+-]/.test(zone)) throw Error()
+    return { zone: new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone }
+  } catch {
+    throw invalid("Use a named time zone, such as America/New_York.")
+  }
+}
+
 // What the owner reads is exactly what gets saved, so hidden characters go first.
 export function prepare(input: Suggestion, now = Date.now()) {
-  const { start, end, repeat, ...details } = Suggestion.parse(input)
+  const { start, end, repeat, timeZone, ...details } = Suggestion.parse(input)
+  const zone = prepareZone(timeZone, start)
   return {
     ...prepareDetails(details),
     ...prepareTime(start, end, now),
-    ...(repeat ? { repeats: prepareRepeat(repeat, start, now) } : {}),
+    ...zone,
+    ...(repeat ? { repeats: prepareRepeat(repeat, start, now, zone.zone) } : {}),
   }
 }
 
@@ -152,6 +248,8 @@ const reply = z.object({
     "removed",
     "present",
     "missing",
+    "no_date",
+    "split",
     "unknown",
     "cancelled",
     "denied",
@@ -161,24 +259,62 @@ const reply = z.object({
   receipt: z.unknown().optional(),
   // The app says whether it skipped the window. Asking for that is no guarantee.
   silent: z.boolean().optional(),
+  results: z.array(z.object({ added: z.boolean(), receipt: z.unknown().optional() })).optional(),
+  parts: z.array(z.unknown()).optional(),
+  gone: z.boolean().optional(),
 })
 type Ask = (request: string, signal?: AbortSignal) => Promise<string>
-const askOwner: Ask = (request, signal) => launch(app, "add", request, signal)
-const askChange: Ask = (request, signal) => launch(app, "change", request, signal)
-const send = async (ask: Ask, request: object, signal?: AbortSignal) =>
-  reply.parse(JSON.parse(await ask(JSON.stringify(request), signal)))
+// The open reader can do what needs no window. Everything else gets a process of its own.
+const askApp =
+  (mode: "add" | "change"): Ask =>
+  async (request, signal) => {
+    const quick = quickChange()
+    const input = JSON.parse(request)
+    if (quick && (input.silent || input.action === "check")) {
+      const answer = await quick(mode, input, signal)
+      if (JSON.parse(answer).status !== "ask") return answer
+    }
+    return launch(app, mode, request, signal)
+  }
+const askOwner = askApp("add")
+const askChange = askApp("change")
+async function send(ask: Ask, request: object, signal?: AbortSignal) {
+  try {
+    return reply.parse(JSON.parse(await ask(JSON.stringify(request), signal)))
+  } catch {
+    throw new ClientError(
+      "Whenkit got no clear answer from its Mac app, so it cannot tell whether the calendar changed. Look at the calendar before you try again.",
+      4,
+      "unconfirmed",
+    )
+  }
+}
 
 // A confused agent should not fill a calendar. Past this, the window comes back.
 const hourly = 10
 // Without a record there is no limit and no way back, so the window decides from then on.
 let unrecorded = false
-function silentNow(grant: Grant, agent: string) {
+function silentNow(grant: Grant, agent: string, actions = 1): { silent?: true; limited?: true } {
   try {
-    return grant.silent === true && !unrecorded && silentCount(readAdded(), agent) < hourly
+    if (!grant.silent || unrecorded) return {}
+    return silentCount(readAdded(), agent) + actions <= hourly
+      ? { silent: true }
+      : { limited: true }
   } catch {
-    return false
+    return {}
   }
 }
+const outcome = (silent: boolean | undefined, limited: boolean | undefined) => ({
+  approvedInWindow: !silent,
+  ...(limited
+    ? {
+        note:
+          "Whenkit asked the user, because it makes at most " +
+          hourly +
+          " changes an hour without asking.",
+      }
+    : {}),
+})
 async function record(change: (events: Entry[]) => void) {
   try {
     await updateAdded(change)
@@ -195,7 +331,7 @@ function allowed(file: string) {
   const grant = target(profile)
   if (!grant)
     throw new ClientError(
-      "The user has not allowed this app to suggest events. They can turn it on with `npx whenkit@latest setup`.",
+      "The user has not allowed this app to add events. They can turn it on with `npx whenkit@latest setup`.",
       3,
       "events_off",
     )
@@ -240,72 +376,77 @@ async function oneAtATime<A>(run: () => Promise<A>) {
   }
 }
 
-export const addEvent = (
+const cannotAdd = (status: string) =>
+  status === "cancelled"
+    ? new ClientError(
+        "The user did not add this. Do not suggest it again unless they ask.",
+        3,
+        "declined",
+      )
+    : new ClientError(
+        status === "failed"
+          ? "Apple Calendar did not save it. Nothing was added."
+          : "Whenkit can no longer add to that calendar. Nothing was added. The user can check it with `npx whenkit@latest setup`.",
+        4,
+        "not_added",
+      )
+
+export const addEvents = (
   file: string,
-  input: Suggestion,
+  { events: inputs }: { events: Suggestion[] },
   signal?: AbortSignal,
   ask: Ask = askOwner,
   change: Ask = askChange,
 ) =>
   oneAtATime(async () => {
-    const event = prepare(input)
     const { profile, grant, client, agent } = allowed(file)
-    const title = event.title ?? input.title
-    const key = eventKey({ ...input, title, ref: grant.ref })
-    const result = (id?: string) => ({
-      added: true as const,
-      ...(id ? { id } : {}),
-      calendar: grant.alias,
-      start: input.start,
-      end: input.end,
+    if (!inputs.length || inputs.length > mostEvents)
+      throw invalid("Add 1 to " + mostEvents + " events at a time.")
+    const items = inputs.map((input, i) => {
+      try {
+        const event = prepare(input)
+        const title = event.title ?? input.title
+        return { input, event, title, key: eventKey({ ...input, title, ref: grant.ref }) }
+      } catch (error) {
+        if (inputs.length === 1 || !(error instanceof ClientError)) throw error
+        throw invalid("Event " + (i + 1) + ": " + error.message + " Nothing was added.")
+      }
     })
+    if (new Set(items.map((i) => i.key)).size !== items.length)
+      throw invalid("The list has the same event twice. Nothing was added.")
 
-    let known: Entry | undefined
-    try {
-      known = readAdded().findLast(
-        (e) => e.agent === agent && (e.key === key || eventKey(e) === key),
-      )
-    } catch {
-      /* The window decides, because silentNow fails too. */
+    let returned = false
+    const found = new Map<string, Entry>()
+    for (const { key } of items) {
+      const known = await alreadyAdded(key, agent, change, signal)
+      if (known === "removed") returned = true
+      else if (known) found.set(key, known)
     }
-    if (known && !known.removed) {
-      const { status } = await send(
-        change,
-        { action: "check", receipt: known.receipt, agent },
+    const fresh = items.filter((i) => !found.has(i.key))
+    const saved = new Map<string, string | undefined>()
+    let how = {}
+    if (fresh.length) {
+      // Someone who deleted an event should not see it return on the next run.
+      const mode = returned ? {} : silentNow(grant, agent, fresh.length)
+      const answer = await send(
+        ask,
+        {
+          client,
+          calendar: calendarKey(grant),
+          agent,
+          ...mode,
+          events: fresh.map((i) => i.event),
+        },
         signal,
       )
-      const { id, calendar } = known
-      if (status === "present")
-        return {
-          ...result(id),
-          alreadyAdded: true as const,
-          calendar,
-          start: known.start,
-          end: known.end,
-        }
-      // Anything else means Whenkit cannot tell, so the window decides.
-      known.removed = "owner"
-      if (status === "missing")
-        await record((events) => {
-          for (const e of events) if (e.id === id) e.removed = "owner"
-        })
-    }
-    // Someone who deleted an event should not see it return on the next run.
-    const silent = known?.removed !== "owner" && silentNow(grant, agent)
-    const {
-      status,
-      receipt,
-      silent: unasked,
-    } = await send(
-      ask,
-      { ...event, client, calendar: calendarKey(grant), agent, ...(silent ? { silent } : {}) },
-      signal,
-    )
-    if (status === "added") {
-      const id = newId()
-      const saved = await record((events) => {
-        events.push({
-          id,
+      if (answer.status !== "added") throw cannotAdd(answer.status)
+      const results = answer.results ?? [{ added: true, receipt: answer.receipt }]
+      const added = fresh.flatMap(({ input, title, key }, i) => {
+        if (!results[i]?.added) return []
+        const { receipt } = results[i]
+        const { start, end, repeat, timeZone } = input
+        const entry: Entry = {
+          id: newId(),
           agent,
           label: profile.label,
           calendar: grant.alias,
@@ -313,28 +454,74 @@ export const addEvent = (
           key,
           receipt,
           title,
-          start: input.start,
-          end: input.end,
-          ...(input.repeat ? { repeat: input.repeat } : {}),
-          log: [{ at: Date.now(), action: "added", ...(unasked ? { silent: true } : {}) }],
-        })
+          start,
+          end,
+          ...(repeat ? { repeat } : {}),
+          ...(timeZone ? { timeZone } : {}),
+          log: [{ at: Date.now(), action: "added", ...(answer.silent ? { silent: true } : {}) }],
+        }
+        return [entry]
       })
-      return result(saved && receipt ? id : undefined)
+      const recorded = await record((events) => events.push(...added))
+      for (const { key, id, receipt } of added) saved.set(key, recorded && receipt ? id : undefined)
+      how = outcome(answer.silent, mode.limited)
     }
-    if (status === "cancelled")
-      throw new ClientError(
-        "The user did not add this event. Do not suggest it again unless they ask.",
-        3,
-        "declined",
-      )
-    throw new ClientError(
-      status === "failed"
-        ? "Apple Calendar did not save the event. Nothing was added."
-        : "Whenkit can no longer add to that calendar. Nothing was added. The user can check it with `npx whenkit@latest setup`.",
-      4,
-      "not_added",
-    )
+    return {
+      calendar: found.values().next().value?.calendar ?? grant.alias,
+      events: items.map(({ input, title, key }) => {
+        const known = found.get(key)
+        const id = known?.id ?? saved.get(key)
+        return {
+          title: known?.title ?? title,
+          added: Boolean(known) || saved.has(key),
+          ...(id ? { id } : {}),
+          ...(known ? { alreadyAdded: true as const } : {}),
+          start: known?.start ?? input.start,
+          end: known?.end ?? input.end,
+        }
+      }),
+      ...how,
+    }
   })
+
+export async function addEvent(
+  file: string,
+  input: Suggestion,
+  signal?: AbortSignal,
+  ask?: Ask,
+  change?: Ask,
+) {
+  const { events, calendar, ...how } = await addEvents(
+    file,
+    { events: [input] },
+    signal,
+    ask,
+    change,
+  )
+  const { title: _, ...event } = events[0]
+  return { ...event, added: true as const, calendar, ...how }
+}
+
+// Finds the event of an earlier run. "removed" means the owner deleted it since.
+async function alreadyAdded(key: string, agent: string, change: Ask, signal?: AbortSignal) {
+  let known: Entry | undefined
+  try {
+    known = readAdded().findLast((e) => e.agent === agent && (e.key === key || eventKey(e) === key))
+  } catch {
+    /* The window decides, because silentNow fails too. */
+  }
+  if (!known) return
+  if (known.removed) return known.removed === "owner" ? "removed" : undefined
+  const { id, receipt, parts } = known
+  const { status } = await send(change, { action: "check", receipt, parts, agent }, signal)
+  if (status === "present") return known
+  // Anything else means Whenkit cannot tell, so the window decides.
+  if (status === "missing")
+    await record((events) => {
+      for (const e of events) if (e.id === id) e.removed = "owner"
+    })
+  return "removed"
+}
 
 function notChanged(status: string) {
   if (status === "cancelled")
@@ -345,10 +532,22 @@ function notChanged(status: string) {
     )
   if (status === "missing")
     return new ClientError("That event is no longer in the calendar.", 4, "event_missing")
+  if (status === "no_date")
+    return new ClientError(
+      "The series has no event on that date. Check its dates with list_events.",
+      2,
+      "no_date",
+    )
+  if (status === "split")
+    return new ClientError(
+      "Later dates of this series already have their own time or pattern. Say which dates to change with date and later.",
+      2,
+      "split_series",
+    )
   return new ClientError(
     status === "unknown"
       ? "Whenkit cannot confirm that it added this event, so it left it alone."
-      : "Apple Calendar did not change the event.",
+      : "Apple Calendar did not change the event. If it repeats on several days, remove it and add a new one.",
     4,
     "not_changed",
   )
@@ -371,32 +570,50 @@ function find(id: string, mine: (event: Entry) => boolean) {
 async function apply(
   entry: Entry,
   request: { action: "change" | "remove"; silent?: true; [field: string]: unknown },
-  update: Partial<Entry>,
+  update: (entry: Entry) => void,
   by: "agent" | "owner",
   ask: Ask,
   signal?: AbortSignal,
 ) {
-  const { status, receipt, silent } = await send(
+  const { status, receipt, parts, silent, gone } = await send(
     ask,
-    { ...request, receipt: entry.receipt },
+    { ...request, receipt: entry.receipt, parts: entry.parts },
     signal,
   )
   const done = request.action === "remove" ? "removed" : "changed"
   if (status !== done && status !== "missing") throw notChanged(status)
-  const removed = status === "missing" ? "owner" : done === "removed" ? by : undefined
+  // Without a date, removing takes the whole event.
+  const all = done === "removed" && (gone || !request.date)
+  const removed = status === "missing" ? "owner" : all ? by : undefined
   await record((events) => {
     const saved = events.find((e) => e.id === entry.id)
     if (!saved) return
     if (removed) saved.removed = removed
     if (status === "missing") return
-    Object.assign(saved, update, receipt ? { receipt } : {})
+    update(saved)
+    if (receipt) Object.assign(saved, { receipt, parts })
     saved.log.push({
       at: Date.now(),
-      action: done,
+      action: all || done === "changed" ? done : "changed",
       ...(silent ? { silent } : {}),
+      ...(by === "owner" ? { by } : {}),
     })
   })
   if (status === "missing") throw notChanged(status)
+  return silent
+}
+
+const previousDay = (date: string) => new Date(Date.parse(date) - day).toISOString().slice(0, 10)
+function noteDate(entry: Entry, change: z.infer<typeof DateChange>) {
+  // From this date on, the new state replaces what was noted before.
+  const kept = (entry.dates ?? []).filter((d) =>
+    change.later ? d.date < change.date : d.date !== change.date || d.later,
+  )
+  entry.dates = [...kept, change].slice(-60)
+}
+function checkDate(entry: Entry, date?: string, later?: boolean) {
+  if (later && !date) throw invalid("Give the date from which this applies.")
+  if (date && !entry.repeat) throw invalid("This event does not repeat. Leave date out.")
 }
 
 export const changeEvent = (
@@ -406,28 +623,73 @@ export const changeEvent = (
   ask: Ask = askChange,
 ) =>
   oneAtATime(async () => {
-    const { id, start, end, ...rest } = Change.parse(input)
+    const { id, start, end, repeat, date, later, ...rest } = Change.parse(input)
     const { grant, client, agent } = allowed(file)
     const entry = find(id, (e) => e.agent === agent && e.ref === grant.ref)
     const details = prepareDetails(rest)
     const moving = start !== undefined || end !== undefined
-    if (!moving && !Object.keys(details).length) throw invalid("Say what to change.")
-    if (moving && entry.repeat)
-      throw invalid("To move a repeating event, remove it and add a new one.")
+    if (!moving && !repeat && !Object.keys(details).length) throw invalid("Say what to change.")
+    checkDate(entry, date, later)
+    if (repeat && date && !later)
+      throw invalid("One date has no pattern of its own. Use later, or leave date out.")
+    if (date && end !== undefined && start === undefined)
+      throw invalid("Give the new start too when you change one date.")
+    // One date starts at the usual time, unless it was moved before.
     const from = start ?? entry.start
     const to = end ?? (start ? shifted(entry, start) : entry.end)
-    const time = moving ? prepareTime(from, to, Date.now()) : {}
-    const silent = silentNow(grant, agent)
+    const local = (t: string) => (isDay(t) ? t : today(Date.parse(t), entry.timeZone))
+    // Otherwise the dates before the new start would disappear from the series.
+    if (entry.repeat && moving && !date && local(from) !== local(entry.start))
+      throw invalid(
+        "Without date, start has to stay on " +
+          local(entry.start) +
+          ", the first date of the series. To move one date, set date. To move the series from some date on, set date and later.",
+      )
+    const now = Date.now()
+    const time = moving ? prepareTime(from, to, now, Boolean(entry.repeat && (!date || later))) : {}
+    const repeats = repeat && {
+      repeats: prepareRepeat(repeat, start ?? date ?? entry.start, now, entry.timeZone, true),
+    }
+    const mode = silentNow(grant, agent)
     const title = details.title ?? entry.title
-    await apply(
+    const silent = await apply(
       entry,
-      { action: "change", client, agent, ...details, ...time, ...(silent ? { silent } : {}) },
-      { title, start: from, end: to },
+      {
+        action: "change",
+        client,
+        agent,
+        ...details,
+        ...time,
+        ...repeats,
+        ...(date ? { date } : {}),
+        ...(later ? { later } : {}),
+        ...mode,
+      },
+      (saved) => {
+        if (date)
+          noteDate(saved, {
+            date,
+            ...(later ? { later } : {}),
+            ...(details.title ? { title } : {}),
+            ...(moving ? { start: from, end: to } : {}),
+          })
+        else Object.assign(saved, { title, start: from, end: to })
+        if (repeat) saved.repeat = repeat
+      },
       "agent",
       ask,
       signal,
     )
-    return { changed: true as const, id, title, start: from, end: to }
+    return {
+      changed: true as const,
+      id,
+      title,
+      start: from,
+      end: to,
+      ...(date ? { date } : {}),
+      ...(later ? { later } : {}),
+      ...outcome(silent, mode.limited),
+    }
   })
 
 // Keeps the length when only the start moves.
@@ -445,47 +707,91 @@ function shifted(entry: Entry, start: string) {
 
 export const removeEvent = (
   file: string,
-  { id }: { id: string },
+  input: Removal,
   signal?: AbortSignal,
   ask: Ask = askChange,
 ) =>
   oneAtATime(async () => {
+    const { id, date, later } = Removal.parse(input)
     const { grant, client, agent } = allowed(file)
     const entry = find(id, (e) => e.agent === agent && e.ref === grant.ref)
-    const silent = silentNow(grant, agent)
-    await apply(
+    checkDate(entry, date, later)
+    const mode = silentNow(grant, agent)
+    const silent = await apply(
       entry,
-      { action: "remove", client, agent, ...(silent ? { silent } : {}) },
-      {},
+      {
+        action: "remove",
+        client,
+        agent,
+        ...(date ? { date } : {}),
+        ...(later ? { later } : {}),
+        ...mode,
+      },
+      (saved) => {
+        if (!date) return
+        if (!later) return noteDate(saved, { date, removed: true })
+        const { times: _, ...repeat } = saved.repeat ?? { every: "week" as const }
+        saved.repeat = { ...repeat, until: previousDay(date) }
+        saved.dates = saved.dates?.filter((d) => d.date < date)
+      },
       "agent",
       ask,
       signal,
     )
-    return { removed: true as const, id }
+    return {
+      removed: true as const,
+      id,
+      ...(date ? { date } : {}),
+      ...(later ? { later } : {}),
+      ...outcome(silent, mode.limited),
+    }
   })
 
-const over = (event: Entry, now: number) =>
-  !event.repeat && (isDay(event.end) ? event.end < today(now) : Date.parse(event.end) <= now)
+function over({ repeat, end }: Entry, now: number) {
+  if (repeat) return repeat.until !== undefined && repeat.until < today(now)
+  return isDay(end) ? end < today(now) : Date.parse(end) <= now
+}
 
+// Recent changes stay in the list for a week, so an agent can say what it did.
 export function listAdded(file: string) {
   const { grant, agent } = allowed(file)
+  const now = Date.now()
+  const at = (entry: Entry, action: string) => {
+    const time = entry.log.findLast((l) => l.action === action)?.at
+    return time === undefined ? undefined : new Date(time).toISOString()
+  }
   const events = readAdded()
-    .filter((e) => e.agent === agent && e.ref === grant.ref && !e.removed && !over(e, Date.now()))
+    .filter((e) => e.agent === agent && e.ref === grant.ref)
+    .filter((e) => (!e.removed && !over(e, now)) || (e.log.at(-1)?.at ?? 0) > now - 7 * day)
     .slice(-50)
-    .map(({ id, title, start, end, calendar, repeat }) => ({
-      id,
-      title,
-      start,
-      end,
-      calendar,
-      ...(repeat ? { repeat } : {}),
-    }))
+    .map((e) => {
+      const { id, title, start, end, calendar, repeat, timeZone, dates, removed } = e
+      const changedAt = at(e, "changed")
+      const removedAt = at(e, "removed")
+      return {
+        id,
+        title,
+        start,
+        end,
+        calendar,
+        ...(repeat ? { repeat } : {}),
+        ...(timeZone ? { timeZone } : {}),
+        ...(dates?.length ? { changedDates: dates } : {}),
+        addedAt: at(e, "added"),
+        ...(changedAt ? { changedAt } : {}),
+        ...(removedAt ? { removedAt } : {}),
+        ...(removed
+          ? { removedBy: removed === "agent" ? ("you" as const) : ("user" as const) }
+          : {}),
+      }
+    })
   return { events }
 }
 
 export const agentEvents = (file: string) => ({
   silent: addingMode(file) === "silent",
   add: addEvent.bind(null, file),
+  addAll: addEvents.bind(null, file),
   change: changeEvent.bind(null, file),
   remove: removeEvent.bind(null, file),
   list: () => listAdded(file),
@@ -510,7 +816,13 @@ export async function addedCommand(
       )
     const entry = find(id, () => true)
     console.error("Answer in the Whenkit window.")
-    await apply(entry, { action: "remove" }, {}, "owner", ask)
+    try {
+      await apply(entry, { action: "remove" }, () => {}, "owner", ask)
+    } catch (error) {
+      if (!(error instanceof ClientError) || error.code !== "declined") throw error
+      console.error("Kept " + text(entry.title) + ". Nothing was removed.")
+      return 3
+    }
     console.error("Removed " + text(entry.title) + ".")
     return 0
   }
@@ -542,9 +854,14 @@ export async function addedCommand(
       ? format({ dateStyle: "medium" }, "UTC").format(Date.parse(start)) + ", all day"
       : time.format(Date.parse(start))
     console.log(
-      [id, at + (repeat ? ", repeats" : ""), text(title), ...(removed ? ["Removed"] : [])].join(
-        "  ·  ",
-      ),
+      [
+        id,
+        at + (repeat ? ", repeats" : ""),
+        text(title),
+        ...(removed
+          ? [log.some((l) => l.action === "removed") ? "Removed" : "Deleted in Calendar"]
+          : []),
+      ].join("  ·  "),
     )
     for (const l of log)
       console.log(
@@ -552,7 +869,7 @@ export async function addedCommand(
           (l.action[0].toUpperCase() + l.action.slice(1)) +
           " " +
           time.format(l.at) +
-          (l.action === "added" ? " by " + text(label) : "") +
+          (l.by === "owner" ? " by you" : " by " + text(label)) +
           (l.silent ? ", without asking" : ""),
       )
   }
@@ -572,8 +889,7 @@ export async function allowSilent(label: string, ask: Ask = askSilent, forgettin
   const config = newOrExisting()
   const profile = config.profiles.find((p) => p.label === label)
   const grant = profile && target(profile)
-  if (!grant)
-    throw new ClientError("Let it suggest events first.", 2, "events_off", "whenkit setup")
+  if (!grant) throw new ClientError("Let it add events first.", 2, "events_off", "whenkit setup")
   const client = profile.client ? clientTitle(profile.client) : text(label)
   console.error("Answer in the Whenkit window.")
   const { status } = permission.parse(
@@ -669,7 +985,7 @@ export async function allowEvents(label: string, pick: PickCalendar = pickCalend
   save(config)
   console.error(
     (profile.client ? clientTitle(profile.client) : text(label)) +
-      " can suggest events for " +
+      " can add events to " +
       displayCalendar(chosen) +
       ". Nothing is added until you click Add Event. Start a new session to use it.",
   )
@@ -683,7 +999,11 @@ export async function stopEvents(label: string, ask?: Ask) {
   await forgetSilent(profile, ask)
   setTarget(profile.grants)
   save(config)
-  console.error("It can no longer suggest events. Events you added stay in your calendar.")
+  console.error(
+    "It can no longer add events. The ones it added stay in your calendar. To remove one, run " +
+      cli +
+      " added.",
+  )
 }
 
 function setTarget(grants: Grant[], ref?: string) {

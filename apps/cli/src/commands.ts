@@ -1,7 +1,7 @@
 import { addedCommand, addingMode, agentEvents } from "./events.js"
 import { nativeApproval } from "./access.js"
 import { connectionCommand, doctor, setupChoices, setupMenu } from "./connections.js"
-import { runWithProviders } from "./providers.js"
+import { keepProviders, runWithProviders } from "./providers.js"
 import { administer, inspectProfiles } from "./profiles.js"
 import { newOrExisting } from "./grants.js"
 import { readInput } from "./reads.js"
@@ -88,6 +88,7 @@ export async function execute(args: string[], plain: string[], json: boolean) {
   if (cmd === "mcp" && action !== "install") {
     if (args.length !== 1) throw invalidOptions(cmd)
     const { mcp } = await import("./mcp.js")
+    keepProviders()
     await mcp(
       scoped ? fetch : notConnected,
       file !== undefined && addingMode(file) !== "off" ? agentEvents(file) : undefined,

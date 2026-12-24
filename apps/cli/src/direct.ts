@@ -10,7 +10,7 @@ import {
   missingGrants,
   unreadable,
 } from "./missing.js"
-import { runWithProviders } from "./providers.js"
+import { prepareProviders, runWithProviders } from "./providers.js"
 import { newCalendars } from "./seen.js"
 import { readProfile } from "./server.js"
 import { localZone } from "./zone.js"
@@ -42,6 +42,7 @@ export async function directRead(
       "whenkit resume",
       "The user paused calendar reads. Availability unknown. They can allow them again with `npx whenkit@latest resume` in a terminal.",
     )
+  if (route === "calendars") prepareProviders(config, profile.grants)
   const [result, items] = await runWithProviders(
     config,
     Effect.gen(function* () {

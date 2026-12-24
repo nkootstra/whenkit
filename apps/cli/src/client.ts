@@ -1,5 +1,4 @@
 import type { readInput } from "./reads.js"
-import { Temporal } from "@js-temporal/polyfill"
 import { get, type IncomingMessage } from "node:http"
 import { host, port, responses, type Endpoint, type FetchCalendar } from "./protocol.js"
 import { clientSocket } from "./grants.js"
@@ -73,7 +72,7 @@ export async function fetchLocal(
 
 export async function client(input: ReturnType<typeof readInput>, fetch: FetchCalendar) {
   const { command, route, query, json, buffer } = input
-  const data = buffer ? await bufferedFree(fetch, query, buffer) : await fetch(route, query)
+  const data = await fetch(route, query)
   if (json && command !== "next") {
     console.log(JSON.stringify(data))
     return
@@ -89,33 +88,4 @@ export async function client(input: ReturnType<typeof readInput>, fetch: FetchCa
       ? inventory.calendars.filter((c) => !selected || selected.includes(c.id))
       : []
   render(command, query, data, calendars, !!json, buffer)
-}
-
-async function bufferedFree(fetch: FetchCalendar, query: URLSearchParams, minutes: number) {
-  // Include busy times just outside the requested window before trimming each gap.
-  const from = Temporal.Instant.from(query.get("from")!)
-  const to = Temporal.Instant.from(query.get("to")!)
-  const params = new URLSearchParams(query)
-  params.set("from", from.subtract({ minutes }).toString({ smallestUnit: "millisecond" }))
-  params.set("to", to.add({ minutes }).toString({ smallestUnit: "millisecond" }))
-  const data = await fetch("free", params)
-  if (!("free" in data)) throw Error()
-  const free = data.free.flatMap((gap) => {
-    const start = Temporal.ZonedDateTime.from(gap.start + "[" + data.tz + "]").add({
-      minutes,
-    })
-    const end = Temporal.ZonedDateTime.from(gap.end + "[" + data.tz + "]").subtract({
-      minutes,
-    })
-    return end.epochMilliseconds - start.epochMilliseconds >=
-      Number(query.get("durationMinutes")) * 60000
-      ? [
-          {
-            start: start.toString({ timeZoneName: "never" }),
-            end: end.toString({ timeZoneName: "never" }),
-          },
-        ]
-      : []
-  })
-  return { ...data, free }
 }

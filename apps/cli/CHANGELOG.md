@@ -1,5 +1,19 @@
 # whenkit
 
+## 0.4.0
+
+- Answer agents much faster. Whenkit keeps its Mac app and downloaded subscriptions ready for a few minutes instead of starting over for every question. A subscription can be up to a minute old. A failed read still never shows time as free.
+- Install 0.4.0 with one dependency instead of dozens, and start commands faster.
+- Change or cancel one date of a repeating event, or that date and every later one.
+- Add up to 20 events in one window, and clear the ones you do not want.
+- Repeat an event on a weekday of the month, such as the last Friday, and add events in another time zone, such as a flight.
+- Let agents search events by name up to 400 days ahead. Calendars shared as Busy times are never searched.
+- Let agents look for free time within working hours, on chosen weekdays and with travel time around your events.
+- Show in `whenkit added` which dates of a series changed and who removed an event, and tell agents when the hourly limit is why you were asked.
+- Read calendar names and events with long text that failed before.
+- Let VoiceOver read the Whenkit windows. macOS could not see what was in them before.
+- Tell agents how you can turn on adding events, instead of saying that Whenkit cannot do it.
+
 ## 0.3.0
 
 - Let an agent add events to one Apple calendar. This is off until you choose the agent in `whenkit setup` and then **Let it suggest events…**. A window shows each event and what it overlaps, and nothing is added until you click **Add Event**.

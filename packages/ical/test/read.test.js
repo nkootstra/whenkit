@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { CalendarReader } from "@whenkit/core"
-import { ical, subscriptionUrl } from "../dist/index.js"
+import { ical, keepDownloads, keepParser, subscriptionUrl } from "../dist/index.js"
 const calendar = (...events) =>
   [
     "BEGIN:VCALENDAR",
@@ -241,4 +241,60 @@ test("an invitation counts as declined only when the calendar names its owner", 
   assert.equal(await count("\r\nX-WR-CALNAME:you@example.com"), 1)
   assert.equal(await count("\r\nX-WR-CALNAME:Work"), 1)
   assert.equal(await count(""), 1)
+})
+
+test("a session parses a feed once and starts over after a bad one", async (t) => {
+  const workers = []
+  const capture = (worker) => workers.push(worker)
+  process.on("worker", capture)
+  t.after(() => process.off("worker", capture))
+  const parse = keepParser(50)
+  // An idle worker does not keep the process running, so the test has to.
+  const awake = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(awake))
+  const titles = (text, search) =>
+    Effect.runPromise(
+      CalendarReader.use((r) =>
+        r.query(
+          {
+            from: Date.parse("2026-03-28"),
+            to: Date.parse("2026-04-01"),
+            tz: "UTC",
+            ...(search ? { search } : {}),
+          },
+          [{ id: "cal", ref: "feed", agenda: true, locations: false }],
+        ),
+      ).pipe(
+        Effect.provide(ical({ name: "Shared", zone: "UTC", load: async () => text }, parse)),
+        Effect.map(([{ occurrences }]) => occurrences.map((e) => e.title)),
+      ),
+    )
+  assert.deepEqual(await titles(calendar(meeting)), ["Train", "Train", "Train"])
+  assert.deepEqual(await titles(calendar(meeting), "bus"), [])
+  // Locations are not shared here, so a search must not reveal them.
+  assert.deepEqual(await titles(calendar(meeting), "station"), [])
+  assert.deepEqual(await titles(calendar(meeting.replace("Train", "Boat"))), [
+    "Boat",
+    "Boat",
+    "Boat",
+  ])
+  assert.equal(workers.length, 1)
+  await assert.rejects(titles("invalid"))
+  assert.deepEqual(await titles(calendar(meeting)), ["Train", "Train", "Train"])
+  assert.equal(workers.length, 2)
+  // An idle worker does not stay behind.
+  await new Promise((resolve) => workers[1].once("exit", resolve))
+})
+
+test("a session downloads a link once a minute and never keeps a failure", async () => {
+  let n = 0
+  const load = keepDownloads(40, async () => {
+    if (++n === 1) throw Error("offline")
+    return "feed " + n
+  })
+  await assert.rejects(load("a"))
+  assert.deepEqual(await Promise.all([load("a"), load("a")]), ["feed 2", "feed 2"])
+  assert.equal(await load("b"), "feed 3")
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(await load("a"), "feed 4")
 })

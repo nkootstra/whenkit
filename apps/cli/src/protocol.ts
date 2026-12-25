@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { weekdays } from "@whenkit/core"
 import { accessModes } from "./access.js"
 
 export const host = "127.0.0.1"
@@ -54,6 +55,7 @@ const event = z.discriminatedUnion("allDay", [
   z.strictObject({ ...fields, allDay: z.literal(false), ...span.shape }),
 ])
 
+const more = z.literal(true).optional().describe("There are more results than these.")
 export const responses = {
   calendars: z.strictObject({
     calendars: z.array(
@@ -67,9 +69,18 @@ export const responses = {
       }),
     ),
   }),
-  events: z.strictObject({ ...metadata, events: z.array(event), busyOnly: z.array(span) }),
+  events: z.strictObject({
+    ...metadata,
+    events: z.array(event),
+    busyOnly: z.array(span),
+    more,
+    notSearched: z
+      .array(z.string())
+      .optional()
+      .describe("Calendars shared as Busy times. Their titles are hidden, so search skips them."),
+  }),
   busy: z.strictObject({ ...metadata, busy: z.array(span) }),
-  free: z.strictObject({ ...metadata, free: z.array(span) }),
+  free: z.strictObject({ ...metadata, free: z.array(span), more }),
 }
 export type Endpoint = keyof typeof responses
 export type FetchCalendar = (
@@ -87,7 +98,33 @@ const timeWindow = {
 
 export const toolFields = {
   calendars: {},
-  events: timeWindow,
+  events: {
+    ...timeWindow,
+    search: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        "Only events with all of these words in the title or location. The window can then be 400 days.",
+      ),
+  },
   busy: timeWindow,
-  free: { ...timeWindow, durationMinutes: z.number().int().positive() },
+  free: {
+    ...timeWindow,
+    durationMinutes: z.number().int().positive(),
+    between: z
+      .string()
+      .regex(/^\d\d:\d\d-\d\d:\d\d$/)
+      .optional()
+      .describe("Hours of each day in tz, such as 09:00-17:00."),
+    weekdays: z.array(z.enum(weekdays)).min(1).optional(),
+    bufferMinutes: z
+      .int()
+      .min(0)
+      .max(1440)
+      .optional()
+      .describe("Time to keep free before and after each busy time, such as for travel."),
+    limit: z.int().min(1).max(100).optional().describe("Return only the first ones."),
+  },
 } satisfies Record<Endpoint, z.ZodRawShape>

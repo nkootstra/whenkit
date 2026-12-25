@@ -1,9 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads"
 import ICAL from "ical.js"
 import { Temporal } from "@js-temporal/polyfill"
-import type { Occurrence } from "@whenkit/core"
+import { matcher, type Occurrence, type Window } from "@whenkit/core/search"
 import { maxBytes } from "./transport.js"
-import type { Job } from "./index.js"
+import type { Job, Question } from "./index.js"
 import { zoneName } from "./zones.js"
 
 const roles = new Map([
@@ -48,7 +48,9 @@ function detailsFor(c: ICAL.Component) {
   }
 }
 
-function expand({ text, zone, window, selection }: Job) {
+const day = 86400000
+// Everything about a feed that does not depend on the question, so a session parses it once.
+function open(text: string, zone: string) {
   const calendar = new ICAL.Component(ICAL.parse(text))
   if (
     calendar.name !== "vcalendar" ||
@@ -64,19 +66,19 @@ function expand({ text, zone, window, selection }: Job) {
     !/^END:VCALENDAR\s*$/i.test(text.trim().split(/\r?\n/).at(-1) ?? "")
   )
     throw Error()
-  const output: Occurrence[] = []
   const exceptions = new Set<string>()
   // Some publishers repeat an event word for word. Copies that differ all stay, so none is lost.
   const copies = new Set<string>()
   const events: ICAL.Component[] = []
+  const unreadable: ICAL.Component[] = []
   function instant(t: ICAL.Time, property: ICAL.Property) {
     if (t.zone.tzid === "UTC" || t.zone.component) return t.toUnixTime() * 1000
     const tz = zoneName(String(property.getFirstParameter("tzid") || zone))
     return Temporal.PlainDateTime.from(t.toString()).toZonedDateTime(tz).epochMilliseconds
   }
   // An unreadable event only matters if it could fall in the window. Two days cover any time zone.
-  function outside(c: ICAL.Component) {
-    const margin = 2 * 86400000
+  function outside(c: ICAL.Component, window: Window) {
+    const margin = 2 * day
     const dates = (name: string) =>
       c.getAllProperties(name).flatMap((p) =>
         p
@@ -144,11 +146,10 @@ function expand({ text, zone, window, selection }: Job) {
     copies.add(copy)
     try {
       check(c)
-    } catch (error) {
-      if (outside(c)) continue
-      throw error
+      events.push(c)
+    } catch {
+      unreadable.push(c)
     }
-    events.push(c)
   }
   const owner = String(calendar.getFirstPropertyValue("x-wr-calname") ?? "").toLowerCase()
   // Google names a personal calendar after its owner's address. Otherwise nobody is known.
@@ -158,15 +159,31 @@ function expand({ text, zone, window, selection }: Job) {
       const { email, status } = participant(p)
       return email?.toLowerCase() === owner && status === "declined"
     })
+  return {
+    exceptions,
+    instant,
+    events: events.filter((c) => !declined(c)),
+    readable: (window: Window) => unreadable.every((c) => outside(c, window)),
+  }
+}
+
+function expand(
+  { exceptions, instant, events, readable }: ReturnType<typeof open>,
+  { window, selection }: Pick<Job, "window" | "selection">,
+) {
+  if (!readable(window)) throw Error()
+  const output: Occurrence[] = []
+  const wanted = window.search === undefined ? undefined : matcher(window.search)
   let steps = 0
   let bytes = 0
   for (const c of events) {
     if (String(c.getFirstPropertyValue("status")).toUpperCase() === "CANCELLED") continue
-    if (declined(c)) continue
     const prop = c.getFirstProperty("dtstart")!
     const event = new ICAL.Event(c, { exceptions: [] })
     const details =
       selection.agenda && selection.locations && selection.details ? detailsFor(c) : undefined
+    const travel = selection.agenda && selection.locations
+    if (wanted && !wanted([event.summary, travel ? event.location : undefined])) continue
     const iterator = event.isRecurring() ? event.iterator() : undefined
     for (
       let next: ICAL.Time | undefined = iterator ? iterator.next() : event.startDate;
@@ -182,7 +199,6 @@ function expand({ text, zone, window, selection }: Job) {
       const end = instant(endTime, c.getFirstProperty("dtend") ?? prop)
       if (end < start || next.isDate !== endTime.isDate) throw Error()
       if (end <= window.from && start < window.from) continue
-      const travel = selection.agenda && selection.locations
       const geo = travel && c.getFirstPropertyValue("geo")
       output.push({
         start,
@@ -205,4 +221,11 @@ function expand({ text, zone, window, selection }: Job) {
   }
   return output
 }
-parentPort?.postMessage(expand(workerData))
+if (workerData) parentPort?.postMessage(expand(open(workerData.text, workerData.zone), workerData))
+else {
+  let feed: ReturnType<typeof open>
+  parentPort?.on("message", ({ text, zone, window, selection }: Question) => {
+    if (text !== undefined) feed = open(text, zone)
+    parentPort?.postMessage(expand(feed, { window, selection }))
+  })
+}

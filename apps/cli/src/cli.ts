@@ -20,7 +20,7 @@ async function main(args: string[], json: boolean) {
         access: accessModes,
         accessQuestion,
         clients: clientIds,
-        readOnly: true,
+        readOnly: !nativeApproval,
         tools: calendarTools.map((tool) => tool.name),
         onboarding: ["status", "setup --dry-run", "discover", "agent add", "mcp install", "doctor"],
       }),

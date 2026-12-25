@@ -70,3 +70,21 @@ export async function download(value: string, signal: AbortSignal) {
     request.on("error", reject)
   })
 }
+
+// For a session with several reads. A download can take seconds, and many calendar services give
+// no way to ask whether a feed changed. A failed download is never kept.
+export function keepDownloads(ttl = 60_000, load = download) {
+  const kept = new Map<string, Promise<string>>()
+  return (url: string) => {
+    const found = kept.get(url)
+    if (found) return found
+    const text = load(url, AbortSignal.timeout(8000))
+    const forget = () => {
+      if (kept.get(url) === text) kept.delete(url)
+    }
+    kept.set(url, text)
+    setTimeout(forget, ttl).unref()
+    text.catch(forget)
+    return text
+  }
+}

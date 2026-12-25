@@ -140,18 +140,143 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
     #expect(windows == 4 && store.removes == 1)
 }
 
-@MainActor @Test func aRepeatingEventIsNotMoved() {
-    let store = Store()
-    store.item.recurrenceRules = [Repeat(every: "week").rule()!]
-    var move = change(.change, store)
-    move.start = 7_200_000
-    move.end = 10_800_000
-    #expect(run(move, store) == "failed")
-    let removed = run(change(.remove, store), store, ask: { alert in
-        #expect(alert.informativeText.contains("every repeat"))
+// One date of a weekly series, as EventKit lists it.
+private final class Lesson: EKEvent {
+    var moved: Bool { title == "Moved" }
+    override var eventIdentifier: String! { moved ? "series/RID=1" : "series" }
+    override var calendarItemExternalIdentifier: String! { "server-1" }
+    override var isDetached: Bool { moved }
+    override var occurrenceDate: Date! { startDate }
+}
+
+private final class Series: EKEventStore {
+    lazy var work: EKCalendar = {
+        let calendar = EKCalendar(for: .event, eventStore: self)
+        calendar.source = Source()
+        calendar.title = "Whenkit"
+        object_setClass(calendar, Writable.self)
+        return calendar
+    }()
+    lazy var dates: [EKEvent] = (0..<4).map { week in
+        let event = EKEvent(eventStore: self)
+        object_setClass(event, Lesson.self)
+        event.calendar = work
+        event.title = "Swimming"
+        event.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 3, day: 4 + 7 * week, hour: 17))
+        event.endDate = event.startDate.addingTimeInterval(3600)
+        event.recurrenceRules = [Repeat(every: "week", on: [5], times: 4).rule()!]
+        return event
+    }
+    var log = [String]()
+    // Fails every step after this many.
+    var steps = Int.max
+    // Apple Calendar can leave a moved date behind when a series ends.
+    var keepsMoved = false
+    private func note(_ action: String, _ event: EKEvent, _ span: EKSpan) {
+        log.append("\(action) \(Calendar.current.component(.day, from: event.startDate)) \(span == .thisEvent ? "one" : "later")")
+    }
+    override func calendars(for entityType: EKEntityType) -> [EKCalendar] { [work] }
+    override func event(withIdentifier identifier: String) -> EKEvent? { identifier == "series" ? dates.first : nil }
+    override func predicateForEvents(withStart startDate: Date, end endDate: Date,
+                                     calendars: [EKCalendar]?) -> NSPredicate {
+        NSPredicate { event, _ in (event as? EKEvent).map { $0.startDate >= startDate && $0.startDate < endDate } ?? false }
+    }
+    override func events(matching predicate: NSPredicate) -> [EKEvent] { dates.filter { predicate.evaluate(with: $0) } }
+    override func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws {
+        if log.count >= steps { throw ReadFailure.incomplete }
+        note("save", event, span)
+    }
+    override func remove(_ event: EKEvent, span: EKSpan, commit: Bool) throws {
+        if log.count >= steps { throw ReadFailure.incomplete }
+        note("remove", event, span)
+        dates.removeAll { $0 === event || (span == .futureEvents && $0.startDate > event.startDate && !(keepsMoved && $0.isDetached)) }
+    }
+
+    func request(_ action: Change.Action, date: String? = nil, later: Bool? = nil) -> Change {
+        Change(action: action, receipt: Receipt.issue(for: dates[0], agent: "a", key: key)!, client: "Claude Code",
+               agent: "a", silent: true, date: date, later: later)
+    }
+    @MainActor func answer(_ change: Change, silent: Bool = true, ask: ((NSAlert) -> NSApplication.ModalResponse)? = nil) -> Reply {
+        change.run(store: self, access: { "fullAccess" }, allowed: { _ in silent ? self.work.key : nil }, key: key, ask: ask)
+    }
+}
+
+@MainActor @Test func oneDateOfASeriesLeavesTheOthersAlone() {
+    _ = NSApplication.shared
+    let store = Series()
+    #expect(store.answer(store.request(.remove, date: "2027-03-19")).status == "no_date")
+    #expect(store.answer(store.request(.remove, date: "2027-03-18"), silent: false).status == "ask")
+    #expect(store.log.isEmpty)
+    let asked = store.answer(store.request(.remove, date: "2027-03-18"), silent: false) { alert in
+        #expect(alert.informativeText.contains("The other dates stay."))
+        #expect(alert.buttons[0].title == "Remove This Date")
         return .alertFirstButtonReturn
-    })
-    #expect(removed == "removed")
+    }
+    #expect(asked.status == "removed" && asked.gone == nil && asked.receipt != nil)
+    #expect(store.log == ["remove 18 one"] && store.dates.count == 3)
+    // Two parts that did not come from this app are refused.
+    var forged = store.request(.remove, date: "2027-03-11")
+    var part = forged.receipt
+    part.seal = nil
+    forged.parts = [part]
+    #expect(store.answer(forged).status == "unknown")
+}
+
+@MainActor @Test func endingASeriesAlsoTakesDatesThatWereMoved() {
+    let store = Series()
+    store.dates[3].title = "Moved"
+    let reply = store.answer(store.request(.remove, date: "2027-03-11", later: true))
+    #expect(reply.status == "removed" && reply.gone == nil && store.dates.count == 1)
+    #expect(store.log.first == "remove 11 later")
+    #expect(store.answer(store.request(.remove)).gone == true && store.dates.isEmpty)
+}
+
+@MainActor @Test func aSeriesThatChangedHalfwayIsNotCalledUnchanged() {
+    let store = Series()
+    store.dates[3].title = "Moved"
+    var rename = store.request(.change, date: "2027-03-11", later: true)
+    rename.title = "Diving"
+    store.steps = 0
+    #expect(store.answer(rename).status == "failed" && store.log.isEmpty)
+    let other = Series()
+    var move = other.request(.remove, date: "2027-03-11", later: true)
+    other.dates[3].title = "Moved"
+    other.keepsMoved = true
+    other.steps = 1
+    move.silent = true
+    let reply = other.answer(move)
+    #expect(reply.status == "removed" && reply.partial == true && reply.receipt != nil)
+}
+
+@MainActor @Test func anEditedDateAsksEvenInSilentMode() {
+    let store = Series()
+    store.dates[2].title = "Moved"
+    #expect(store.answer(store.request(.remove, date: "2027-03-18")).status == "ask")
+    var rename = store.request(.change, date: "2027-03-18")
+    rename.notes = "Bring fins"
+    let renamed = store.answer(rename) { alert in
+        #expect(alert.informativeText.contains("This date was changed before."))
+        return .alertFirstButtonReturn
+    }
+    #expect(renamed.status == "changed")
+    #expect(store.dates[2].notes == "Bring fins" && store.log == ["save 18 one"])
+    #expect(store.answer(store.request(.remove, date: "2027-03-11")).status == "removed")
+}
+
+@MainActor @Test func aNewDayMovesTheWeeklyPatternWhenOnlyOneDayFits() {
+    func move(_ days: [Int]) -> (Reply, EKRecurrenceRule?) {
+        let store = Series()
+        for date in store.dates { date.recurrenceRules = [Repeat(every: "week", on: days, until: "2027-03-25").rule()!] }
+        var change = store.request(.change, date: "2027-03-11", later: true)
+        let start = Receipt.milliseconds(store.dates[1].startDate) + 86_400_000
+        (change.start, change.end) = (start, start + 3_600_000)
+        let event = store.dates[1]
+        return (store.answer(change), event.recurrenceRules?.first)
+    }
+    let (moved, rule) = move([5])
+    #expect(moved.status == "changed" && rule?.daysOfTheWeek?.map(\.dayOfTheWeek) == [.friday])
+    #expect(rule?.recurrenceEnd?.endDate.map { Calendar.current.component(.day, from: $0) } == 26)
+    #expect(move([2, 5]).0.status == "failed")
 }
 
 @Test func daysRepeatsAndRemindersReadLikeTheyAreSaved() throws {
@@ -168,5 +293,9 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
     #expect(Repeat(every: "day", times: 3).rule()?.recurrenceEnd?.occurrenceCount == 3)
     #expect(Repeat(every: "month").text(locale: locale) == "Repeats every month, with no end")
     #expect(Repeat(every: "hour").rule() == nil && Repeat(every: "week", on: [9]).rule() == nil)
+    let last = Repeat(every: "month", on: [6], nth: -1)
+    #expect(last.text(locale: locale) == "Repeats every month on the last Friday, with no end")
+    #expect(last.rule()?.daysOfTheWeek?.first?.weekNumber == -1)
+    #expect(Repeat(every: "month", on: [6]).rule() == nil && Repeat(every: "month", on: [6], nth: 7).rule() == nil)
     #expect(reminderText(0) == "Reminder at the start" && reminderText(90).contains("1"))
 }

@@ -38,6 +38,13 @@ struct Reply: Encodable {
     var grants: [Consent.Choice]? = nil
     var receipt: Receipt? = nil
     var silent: Bool? = nil
+    var results: [Saved]? = nil
+    // The later parts of a series that was split.
+    var parts: [Receipt]? = nil
+    // Nothing is left of the event.
+    var gone: Bool? = nil
+    // The main change is saved, but some dates of the series could not follow.
+    var partial: Bool? = nil
 }
 
 func permission() -> String {
@@ -63,6 +70,11 @@ struct Whenkit {
     }
 
     @MainActor static func execute() async -> Reply {
+        if CommandLine.arguments.count > 1, !["status", "ask-again"].contains(CommandLine.arguments[1]) {
+            // Without this, VoiceOver cannot read the windows. The request path is not a document to open.
+            UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+            NSApplication.shared.finishLaunching()
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "consent" {
             let url = URL(fileURLWithPath: CommandLine.arguments[2])
             guard let data = try? Data(contentsOf: url),

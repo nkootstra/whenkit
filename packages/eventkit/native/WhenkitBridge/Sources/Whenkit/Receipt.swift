@@ -46,7 +46,14 @@ struct Receipt: Codable, Equatable {
         if let found = store.event(withIdentifier: event) { return found }
         guard let external else { return nil }
         let found = store.calendarItems(withExternalIdentifier: external).compactMap { $0 as? EKEvent }
-        return found.filter { $0.calendar?.key == calendar }.min { $0.startDate < $1.startDate }
+        let ours = found.filter { $0.calendar?.key == calendar }
+        // A date that was moved has the same identifier as its series.
+        return (ours.contains { !$0.isDetached } ? ours.filter { !$0.isDetached } : ours).min { $0.startDate < $1.startDate }
+    }
+
+    // One changed date of a series gets its own identifier with this suffix.
+    static func series(_ identifier: String?) -> String? {
+        identifier.map { id in id.range(of: "/RID=").map { String(id[..<$0.lowerBound]) } ?? id }
     }
 
     // Someone else's edit, or guests, means the owner decides.

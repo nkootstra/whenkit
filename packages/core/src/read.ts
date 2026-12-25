@@ -38,6 +38,8 @@ export interface Window {
   readonly from: number
   readonly to: number
   readonly tz: string
+  // Only events that contain every word. Selections then all allow titles.
+  readonly search?: string
 }
 
 const Coordinates = Schema.Struct({
@@ -95,19 +97,33 @@ export class CalendarReader extends Context.Service<
 
 const Route = Schema.Literals(["events", "busy", "free"])
 export type Route = Schema.Schema.Type<typeof Route>
+export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const
+const count = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })))
 const Query = Schema.Struct({
   route: Route,
   from: Schema.Int,
   to: Schema.Int,
   tz: Schema.NonEmptyString,
   calendars: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  search: Schema.optional(Schema.NonEmptyString),
   durationMinutes: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  // Local hours, such as 09:00-17:00.
+  between: Schema.optional(
+    Schema.String.check(
+      Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d-(([01]\d|2[0-3]):[0-5]\d|24:00)$/),
+    ),
+  ),
+  weekdays: Schema.optional(Schema.Array(Schema.Literals(weekdays))),
+  bufferMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 }))),
+  limit: count,
 })
 export interface Query extends Schema.Schema.Type<typeof Query> {}
 const validQuery = Schema.is(Query)
 
 // A 31-day window can include an extra hour when daylight saving time ends.
 const maxWindowMs = (31 * 24 + 1) * 3600000
+// Searching returns only what matches, so it can cover a year and more.
+export const maxSearchMs = 400 * 24 * 3600000
 
 export function inCalendarZone(instant: Temporal.Instant, tz: string) {
   if (/^[+-]/.test(tz)) throw new RangeError("Expected a named time zone")
@@ -117,12 +133,18 @@ export function inCalendarZone(instant: Temporal.Instant, tz: string) {
 export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[], query: Query) {
   const invalid = new ReadError({ code: "invalid_request" })
   if (!validQuery(query)) return yield* invalid
-  const { from, to, tz, calendars, durationMinutes, route } = query
+  const { from, to, tz, calendars, durationMinutes, route, search } = query
+  const { between, weekdays, bufferMinutes } = query
+  const free = route === "free"
   const requested = calendars && new Set(calendars)
   if (
     to <= from ||
-    to - from > maxWindowMs ||
-    (route === "free") !== (durationMinutes !== undefined) ||
+    to - from > (search === undefined ? maxWindowMs : maxSearchMs) ||
+    free !== (durationMinutes !== undefined) ||
+    (!free && (between ?? weekdays ?? bufferMinutes ?? query.limit) !== undefined) ||
+    (between !== undefined && between.slice(0, 5) >= between.slice(6)) ||
+    (weekdays && !weekdays.length) ||
+    (search !== undefined && (route !== "events" || !search.trim() || search.length > 100)) ||
     (calendars && (!calendars.length || requested?.size !== calendars.length))
   ) {
     return yield* invalid
@@ -137,10 +159,12 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
   if (!validGrants(grants) || new Set(grants.map((g) => g.id)).size !== grants.length) {
     return yield* new ReadError({ code: "coverage_incomplete" })
   }
-  const selected = requested ? grants.filter((g) => requested.has(g.id)) : grants
-  if (!selected.length || (calendars && selected.length !== calendars.length)) {
+  const allowed = requested ? grants.filter((g) => requested.has(g.id)) : grants
+  if (!allowed.length || (calendars && allowed.length !== calendars.length)) {
     return yield* new ReadError({ code: "forbidden" })
   }
+  // A match in a calendar shared as Busy times would reveal its titles.
+  const selected = search === undefined ? allowed : allowed.filter((g) => g.access === "agenda")
   const reader = yield* CalendarReader
   const selections = selected.map(({ id, ref, access, locations, details }) => {
     const agenda = route === "events" && access === "agenda"
@@ -152,7 +176,9 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
       ...(agenda && locations && details ? { details: true } : {}),
     }
   })
-  const results = yield* reader.query({ from, to, tz }, selections)
+  const buffer = (bufferMinutes ?? 0) * 60000
+  const window = { from: from - buffer, to: to + buffer, tz, ...(search ? { search } : {}) }
+  const results = selections.length ? yield* reader.query(window, selections) : []
   if (!hasCoverage(results, selections)) {
     return yield* new ReadError({ code: "coverage_incomplete" })
   }
@@ -163,7 +189,7 @@ export const read = Effect.fn("Whenkit.read")(function* (grants: readonly Grant[
   )
   const now = yield* Clock.currentTimeMillis
   return yield* Effect.try({
-    try: () => project(query, selected, records, now),
+    try: () => project(query, allowed, records, now),
     catch: () => new ReadError({ code: "coverage_incomplete" }),
   })
 })

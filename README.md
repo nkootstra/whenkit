@@ -76,7 +76,7 @@ Find gaps of at least 30 minutes tomorrow between 09:00 and 17:00.
 npx whenkit free --tomorrow --duration 30m --between 09:00-17:00
 ```
 
-Whenkit returns each full gap. It does not book a meeting. For subscriptions, check that the publisher includes the dates you need.
+Whenkit returns each full gap. It does not book a meeting. An agent can also leave out days you do not work, keep travel time free and look up an event by name, such as “When is my next dentist appointment?” For subscriptions, check that the publisher includes the dates you need.
 
 ```sh
 npx whenkit tomorrow
@@ -106,9 +106,9 @@ Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS
 
 ### Let an agent add events
 
-This is off until you turn it on, and needs macOS 14 or later on Apple Silicon. Run `npx whenkit setup`, choose the agent and then **Let it suggest events…**. Pick one calendar and open a new session in that agent. Ask something like “Find an hour for the dentist on Friday and add it.”
+This is off until you turn it on, and needs macOS 14 or later on Apple Silicon. Run `npx whenkit setup`, choose the agent and then **Let it add events…**. Pick one calendar and open a new session in that agent. Ask something like “Find an hour for the dentist on Friday and add it” or “Plan three gym sessions next week.”
 
-A window shows the event and anything it overlaps. Nothing is added until you click **Add Event**. The agent can also change or remove events it added, never your other ones. Run `npx whenkit added` to see what your agents did. To skip the window, choose **Add events without asking…** in the same menu. See [how adding events works](apps/cli/README.md#add-events) before you do.
+A window shows what will be added and anything it overlaps. Nothing is added until you click **Add Event**. For several events, clear the ones you do not want. The agent can also change or remove events it added, including one date of a repeating event. It cannot touch your other ones. Run `npx whenkit added` to see what your agents did. To skip the window, choose **Add events without asking…** in the same menu. See [how adding events works](apps/cli/README.md#add-events) before you do.
 
 ## Troubleshooting
 

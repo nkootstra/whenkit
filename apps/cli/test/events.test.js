@@ -15,6 +15,7 @@ const { apple, load, newOrExisting, save, saveAgent } = await import("../.test-d
 const {
   addedCommand,
   addEvent,
+  addEvents,
   changeEvent,
   listAdded,
   removeEvent,
@@ -70,15 +71,25 @@ test("the window gets the owner's calendar and exactly what would be saved", asy
   assert.deepEqual(request, {
     client: "Claude Code",
     calendar: key,
-    title: "Den tist",
-    start: Date.parse(event.start),
-    end: Date.parse(event.end),
-    location: "Main Street",
-    notes: "One\nTwo",
+    events: [
+      {
+        title: "Den tist",
+        start: Date.parse(event.start),
+        end: Date.parse(event.end),
+        location: "Main Street",
+        notes: "One\nTwo",
+      },
+    ],
   })
   assert.match(result.id, /^evt_/)
   delete result.id
-  assert.deepEqual(result, { added: true, calendar: "Mine", start: event.start, end: event.end })
+  assert.deepEqual(result, {
+    added: true,
+    calendar: "Mine",
+    start: event.start,
+    end: event.end,
+    approvedInWindow: true,
+  })
 })
 
 test("anything but added is an error that says nothing was added", async () => {
@@ -90,7 +101,10 @@ test("anything but added is an error that says nothing was added", async () => {
   ])
     await assert.rejects(addEvent(file, event, undefined, answer(status)), { code })
   for (const raw of ["", "{}", '{"v":1,"status":"approved"}'])
-    await assert.rejects(addEvent(file, event, undefined, async () => raw))
+    await assert.rejects(
+      addEvent(file, event, undefined, async () => raw),
+      { code: "unconfirmed" },
+    )
   // A failure does not block the next suggestion.
   assert.equal((await addEvent(file, event, undefined, answer("added"))).added, true)
 })
@@ -155,7 +169,10 @@ test("the tool exists only for an agent that may suggest events", async (t) => {
     const { structuredContent } = await client.callTool({ name: "list_calendars", arguments: {} })
     return {
       add: listed.find((tool) => tool.name === "add_event"),
-      names: listed.map((tool) => tool.name).filter((n) => /_event$|added/.test(n)),
+      instructions: client.getInstructions(),
+      names: listed
+        .map((tool) => tool.name)
+        .filter((n) => /_events?$/.test(n) && n !== "list_events"),
       marked: structuredContent.calendars.filter((c) => c.addEvents).map((c) => c.alias),
     }
   }
@@ -163,12 +180,20 @@ test("the tool exists only for an agent that may suggest events", async (t) => {
   assert.equal(on.add?.annotations.readOnlyHint, mac ? false : undefined)
   assert.deepEqual(on.marked, ["Mine"])
   if (mac)
-    assert.deepEqual(on.names, ["add_event", "list_added_events", "change_event", "remove_event"])
+    assert.deepEqual(on.names, [
+      "add_event",
+      "add_events",
+      "list_added_events",
+      "change_event",
+      "remove_event",
+    ])
   t.mock.method(console, "error", () => {})
   await stopEvents("claude")
   const off = await tools()
   assert.deepEqual(off.names, [])
   assert.deepEqual(off.marked, [])
+  // Otherwise agents tell the user that Whenkit cannot do this at all.
+  if (mac) assert.match(off.instructions, /turn it on.*whenkit@latest setup/)
 })
 
 test("only the owner's window turns on silent adding, and it is limited", async (t) => {
@@ -199,6 +224,8 @@ test("only the owner's window turns on silent adding, and it is limited", async 
   for (let n = 0; n < 10; n++) assert.equal(await add(), true)
   assert.equal(asked.agent, permission.agent)
   assert.equal(await add(), undefined)
+  // The window explains why it is there, and the agent can say so too.
+  assert.equal(asked.limited, true)
   t.mock.timers.tick(3600001)
   assert.equal(await add(), true)
   const forgotten = []
@@ -277,7 +304,7 @@ test("whole days, repeats and reminders reach the app in its own terms", () => {
     [{ end: "2099-03-01" }, /31 days/],
     [{ start: "2020-01-01", end: "2020-01-01" }, /passed/],
     [{ repeat: { every: "week", on: ["mon"] } }, /Start on one/],
-    [{ repeat: { every: "day", on: ["thu"] } }, /only with every week/],
+    [{ repeat: { every: "day", on: ["thu"] } }, /with every week/],
     [{ repeat: { every: "day", until: "2099-02-01", times: 3 } }, /not both/],
     [{ repeat: { every: "day", until: "2098-02-01" } }, /must be later/],
   ])
@@ -363,15 +390,211 @@ test("an agent changes and removes only what it added itself", async () => {
   await assert.rejects(removeEvent(other, { id }, undefined, never), { code: "unknown_event" })
 
   await removeEvent(file, { id }, undefined, answers("removed"))
-  assert.deepEqual(listAdded(file).events, [])
+  // Recent changes stay visible, so the agent can say what it did.
+  const [gone] = listAdded(file).events
+  assert.equal(gone.removedBy, "you")
+  assert.ok(gone.addedAt <= gone.changedAt && gone.changedAt <= gone.removedAt)
   await assert.rejects(removeEvent(file, { id }, undefined, never), { code: "event_missing" })
 })
 
-test("a repeating event keeps its time but can be renamed", async () => {
+test("one date, later dates and the whole series can change", async () => {
   const { id } = await added({ repeat: { every: "week", times: 4 } })
-  await assert.rejects(changeEvent(file, { id, start: event.end }, undefined, never), /repeating/)
-  await changeEvent(file, { id, title: "Gym" }, undefined, async () => reply("changed"))
-  assert.equal(listAdded(file).events[0].title, "Gym")
+  const requests = []
+  const app =
+    (extra = {}) =>
+    async (raw) => {
+      requests.push(JSON.parse(raw))
+      const status = requests.at(-1).action === "remove" ? "removed" : "changed"
+      return JSON.stringify({ v: 1, status, receipt: { seal: "s" }, ...extra })
+    }
+  const change = (input, extra) => changeEvent(file, { id, ...input }, undefined, app(extra))
+  const remove = (input, extra) => removeEvent(file, { id, ...input }, undefined, app(extra))
+
+  await remove({ date: "2099-01-08" })
+  await change({ date: "2099-01-15", start: "2099-01-16T09:00:00+01:00" })
+  assert.equal(requests.at(-1).date, "2099-01-15")
+  assert.equal(requests.at(-1).end - requests.at(-1).start, 3600000)
+  await change(
+    { date: "2099-01-22", later: true, start: "2099-01-22T12:00:00+01:00" },
+    { parts: [{ seal: "part" }] },
+  )
+  const [listed] = listAdded(file).events
+  assert.equal(listed.removedBy, undefined)
+  assert.deepEqual(listed.changedDates, [
+    { date: "2099-01-08", removed: true },
+    { date: "2099-01-15", start: "2099-01-16T09:00:00+01:00", end: "2099-01-16T10:00:00+01:00" },
+    {
+      date: "2099-01-22",
+      later: true,
+      start: "2099-01-22T12:00:00+01:00",
+      end: "2099-01-22T13:00:00+01:00",
+    },
+  ])
+  // Both parts of a split series go along from then on.
+  await change({ title: "Gym" })
+  assert.deepEqual(requests.at(-1).parts, [{ seal: "part" }])
+
+  await assert.rejects(change({ start: "2099-01-08T10:00:00+01:00" }), /set date and later/)
+  await assert.rejects(change({ later: true, title: "X" }), /Give the date/)
+  await assert.rejects(change({ date: "2099-01-08", repeat: { every: "day" } }), /no pattern/)
+  await assert.rejects(change({ date: "2099-01-08", end: event.end }), /new start too/)
+  for (const [status, code] of [
+    ["no_date", "no_date"],
+    ["split", "split_series"],
+  ])
+    await assert.rejects(change({ title: "X" }, { status }), { code })
+
+  await remove({ date: "2099-01-22", later: true })
+  assert.deepEqual(listAdded(file).events[0].repeat, { every: "week", until: "2099-01-21" })
+  // The last date takes the event with it.
+  await remove({ date: "2099-01-01" }, { receipt: undefined, gone: true })
+  assert.equal(listAdded(file).events[0].removedBy, "you")
+  const single = (await added({ title: "Once" })).id
+  await assert.rejects(removeEvent(file, { id: single, date: "2099-01-01" }, undefined, never), {
+    message: /does not repeat/,
+  })
+})
+
+test("a series that changed halfway stays under control and says so", async (t) => {
+  const { id } = await added({ repeat: { every: "week" } })
+  const parts = [{ seal: "second" }]
+  const half = async (status) =>
+    JSON.stringify({
+      v: 1,
+      status: status === "removed" ? status : "changed",
+      receipt: { seal: "one" },
+      parts,
+      partial: true,
+    })
+  const input = { id, title: "Diving", date: "2099-01-08", later: true }
+  const changed = await changeEvent(file, input, undefined, half)
+  assert.match(changed.note, /did not update every date/)
+  await removeEvent(file, { id, date: "2099-01-15" }, undefined, half.bind(null, "removed"))
+  const log = t.mock.method(console, "log", () => {})
+  t.mock.method(console, "error", () => {})
+  await addedCommand(["added"], false, true)
+  const lines = log.mock.calls.map((c) => c.arguments[0])
+  assert.ok(lines.some((l) => /^  From .*8.*2099.*: now “Diving”$/.test(l)))
+  assert.ok(lines.some((l) => /^  .*15.*2099.*: cancelled$/.test(l)))
+  const gone = await removeEvent(file, { id }, undefined, half.bind(null, "removed"))
+  assert.match(gone.note, /did not update every date/)
+  assert.equal(
+    await addedCommand(["added", "remove", id], false, true, half.bind(null, "removed")),
+    4,
+  )
+  // What is left can still be removed.
+  let request
+  await removeEvent(file, { id }, undefined, async (raw) => {
+    request = JSON.parse(raw)
+    return reply("removed")
+  })
+  assert.deepEqual(request.parts, parts)
+  await assert.rejects(removeEvent(file, { id }, undefined, never), /already removed/)
+})
+
+test("several events share one window, and the user can leave some out", async () => {
+  const list = ["A", "B", "C"].map((title) => ({ ...event, title }))
+  let request
+  const result = await addEvents(file, { events: list }, undefined, async (raw) => {
+    request = JSON.parse(raw)
+    const results = [
+      { added: true, receipt: { seal: "a" } },
+      { added: false },
+      { added: true, receipt: { seal: "c" } },
+    ]
+    return JSON.stringify({ v: 1, status: "added", results })
+  })
+  assert.deepEqual(
+    request.events.map((e) => e.title),
+    ["A", "B", "C"],
+  )
+  assert.deepEqual(
+    result.events.map((e) => [e.title, e.added, "id" in e]),
+    [
+      ["A", true, true],
+      ["B", false, false],
+      ["C", true, true],
+    ],
+  )
+  // A rerun offers only what is missing.
+  await addEvents(
+    file,
+    { events: list },
+    undefined,
+    async (raw) => {
+      request = JSON.parse(raw)
+      return JSON.stringify({ v: 1, status: "added", results: [{ added: true, receipt: {} }] })
+    },
+    async () => reply("present"),
+  )
+  assert.deepEqual(
+    request.events.map((e) => e.title),
+    ["B"],
+  )
+  await assert.rejects(
+    addEvents(file, { events: [event, { ...event, end: event.start }] }, undefined, never),
+    /Event 2: .*later than the start.*Nothing was added/,
+  )
+  await assert.rejects(addEvents(file, { events: [event, event] }, undefined, never), /same event/)
+})
+
+test("several silent events count one by one", async () => {
+  const config = load()
+  config.profiles[0].grants[1].silent = true
+  save(config)
+  const asked = []
+  const add = (titles) =>
+    addEvents(
+      file,
+      { events: titles.map((title) => ({ ...event, title })) },
+      undefined,
+      async (raw) => {
+        const { silent, limited, events } = JSON.parse(raw)
+        asked.push([silent, limited])
+        const results = events.map(() => ({ added: true, receipt: {} }))
+        return JSON.stringify({ v: 1, status: "added", silent, results })
+      },
+    )
+  assert.equal((await add([..."abcdef"])).approvedInWindow, false)
+  const over = await add([..."ghijk"])
+  assert.match(over.note, /at most 10 changes an hour/)
+  assert.equal((await add([..."lmno"])).approvedInWindow, false)
+  assert.deepEqual(asked, [
+    [true, undefined],
+    [undefined, true],
+    [true, undefined],
+  ])
+})
+
+test("time zones and monthly weekdays are checked before the window opens", () => {
+  const call = {
+    title: "Call",
+    start: "2099-01-04T20:00:00-05:00",
+    end: "2099-01-04T21:00:00-05:00",
+    timeZone: "America/New_York",
+  }
+  // Already Monday in Amsterdam, but the pattern follows New York.
+  const weekly = prepare({ ...call, repeat: { every: "week", on: ["sun"] } })
+  assert.deepEqual([weekly.zone, weekly.repeats.on], ["America/New_York", [1]])
+  assert.throws(() => prepare({ ...call, timeZone: "+05:00" }), /named time zone/)
+  assert.throws(
+    () => prepare({ ...call, start: "2099-01-04", end: "2099-01-04" }),
+    /whole day has no time zone/,
+  )
+  const last = { every: "month", on: ["fri"], nth: "last" }
+  const friday = { title: "Drinks", start: "2099-01-30", end: "2099-01-30" }
+  assert.deepEqual(prepare({ ...friday, repeat: last }).repeats, {
+    every: "month",
+    on: [6],
+    nth: -1,
+  })
+  for (const [change, message] of [
+    [{ start: "2099-01-23", repeat: last }, /last fri of a month/],
+    [{ repeat: { ...last, nth: "fourth" } }, /fourth fri/],
+    [{ repeat: { ...last, every: "week" } }, /every month/],
+    [{ repeat: { every: "month", on: ["fri"] } }, /every month/],
+  ])
+    assert.throws(() => prepare({ ...friday, ...change }), message)
 })
 
 test("changes count toward the limit, and without a history the window decides", async () => {
@@ -407,6 +630,8 @@ test("the owner sees what was added and can remove it", async (t) => {
   await assert.rejects(addedCommand(["added", "remove", id], false, false, never), {
     code: "interactive_required",
   })
+  assert.equal(await addedCommand(["added", "remove", id], false, true, answer("cancelled")), 3)
+  assert.match(console.error.mock.calls.at(-1).arguments[0], /^Kept Dentist/)
   let request
   await addedCommand(["added", "remove", id], false, true, async (raw) => {
     request = JSON.parse(raw)
@@ -424,6 +649,8 @@ test("the owner sees what was added and can remove it", async (t) => {
   assert.ok(!("receipt" in events[0]))
   await addedCommand(["added"], false, true)
   assert.match(log.mock.calls.at(-3).arguments[0], new RegExp(id + ".*Dentist.*Removed"))
+  assert.match(log.mock.calls.at(-2).arguments[0], /Added .* by claude$/)
+  assert.match(log.mock.calls.at(-1).arguments[0], /Removed .* by you$/)
 })
 
 test("a moved event is found at both times, and an unsigned one needs a click", async () => {

@@ -1,9 +1,14 @@
 import { registerHooks } from "node:module"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 
+// The runtime is bundled into large chunks. Help and discovery only need the small ones.
 registerHooks({
   resolve(specifier, context, next) {
-    if (/^(effect|@effect|@js-temporal|@modelcontextprotocol|ical\.js)(\/|$)/.test(specifier))
+    const found = next(specifier, context)
+    if (/ical\.js/.test(specifier)) throw Error("Unexpected calendar runtime import: " + specifier)
+    if (found.url.includes("/dist/") && readFileSync(fileURLToPath(found.url)).length > 100_000)
       throw Error("Unexpected calendar runtime import: " + specifier)
-    return next(specifier, context)
+    return found
   },
 })

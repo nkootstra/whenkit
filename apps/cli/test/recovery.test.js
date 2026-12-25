@@ -123,8 +123,9 @@ test("calendars added later are counted once the owner has chosen, and only then
     newCalendars(config, profile, now).map((c) => c.name),
     ["new"],
   )
+  // Only digests, so the file reveals no names. A digest can spell "feed", so match the whole file.
   const stored = readFileSync(join(dir, "seen.json"), "utf8")
-  assert.doesNotMatch(stored, /feed|off|codex/)
+  assert.match(stored, /^\{"[0-9a-f]{16}":\["[0-9a-f]{16}","[0-9a-f]{16}"\]\}\s*$/)
   rememberCalendars(config, profile, now)
   assert.deepEqual(newCalendars(config, profile, now), [])
   writeFileSync(join(dir, "seen.json"), "broken")

@@ -66,6 +66,10 @@ private struct Request: Decodable {
     let from: Int64?
     let to: Int64?
     let selections: [Selection]?
+    // Only events with every one of these words.
+    let search: String?
+    let add: Suggestion?
+    let change: Change?
 }
 
 private struct Response: Encodable {
@@ -74,6 +78,13 @@ private struct Response: Encodable {
     var status = "ok"
     var calendars: [InventoryItem]?
     var results: [CalendarResult]?
+    var reply: Reply?
+}
+
+func matches(_ search: String, _ fields: [String?]) -> Bool {
+    func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+    let text = fold(fields.compactMap { $0 }.joined(separator: "\n"))
+    return fold(search).split(whereSeparator: \.isWhitespace).allSatisfy { text.contains($0) }
 }
 
 private func position(_ event: EKEvent) -> Position? {
@@ -91,6 +102,17 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     // The companion can stay open while its owner travels.
     NSTimeZone.resetSystemTimeZone()
     let calendars = store.calendars(for: .event)
+    // Starting the app again for each silent change takes longer than the change. A window needs its own
+    // process, so without permission to skip it the answer is "ask".
+    if ["add", "change"].contains(request.op) {
+        // The reader runs on the main thread, where AppKit code belongs.
+        nonisolated(unsafe) let store = store
+        let reply = MainActor.assumeIsolated {
+            request.add?.add(store: store, access: permission, run: nil)
+                ?? request.change?.run(store: store, access: permission, ask: nil)
+        }
+        return Response(id: id, status: reply == nil ? "incomplete" : "ok", reply: reply)
+    }
     if request.op == "inventory" {
         return Response(id: id, calendars: calendars.map {
             InventoryItem(key: $0.key, name: $0.title, account: $0.source.title, color: hexColor($0.color),
@@ -99,7 +121,7 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
     }
     let incomplete = Response(id: id, status: "incomplete")
     guard request.op == "query", let from = request.from, let to = request.to,
-          to > from, Double(to) - Double(from) <= 745 * 3600000,
+          to > from, Double(to) - Double(from) <= 401 * 24 * 3600000,
           let selections = request.selections, !selections.isEmpty,
           Set(selections.map(\.id)).count == selections.count,
           Set(selections.map(\.key)).count == selections.count else { return incomplete }
@@ -136,6 +158,11 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
             let ignored = occupies && event.isAllDay && background(calendar.type)
             let blocks = occupies && !ignored
             if !selection.agenda && !occupies { continue }
+            if let search = request.search {
+                guard selection.agenda else { return incomplete }
+                let place = selection.locations ? event.location ?? event.structuredLocation?.title : nil
+                guard matches(search, [event.title, place]) else { continue }
+            }
             guard count < 1000 else { return Response(id: id, status: "too_large") }
             var item = Occurrence(start: Int64((start.timeIntervalSince1970 * 1000).rounded()),
                                   end: Int64((end.timeIntervalSince1970 * 1000).rounded()),

@@ -420,7 +420,7 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
             (silent.has(g.id)
               ? "  ·  Adds events without asking"
               : g.addEvents
-                ? "  ·  Can suggest events"
+                ? "  ·  Can add events"
                 : ""),
         )
       }

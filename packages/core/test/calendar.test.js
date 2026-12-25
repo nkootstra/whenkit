@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { Effect, Layer } from "effect"
 import { CalendarReader, read, ReadError } from "@whenkit/core"
+import { matcher } from "@whenkit/core/search"
 
 const at = (time) => Date.parse("2026-12-22T" + time + ":00+01:00")
 const grants = [
@@ -289,4 +290,72 @@ test("an all-day birthday leaves the day free and is reported instead", async ()
   assert.deepEqual(events.busyOnly, [])
   assert.equal(events.ignoredAllDay.length, 1)
   assert.equal((await run({ route: "busy" }, [events[0]].filter(Boolean))).ignoredAllDay, undefined)
+})
+
+test("free time can stay within working hours, days and a buffer", async () => {
+  const busy = [{ calendarId: "a", start: at("10:00"), end: at("11:00"), blocksTime: true }]
+  // From Tuesday 09:00 until the next Tuesday.
+  const week = { from: at("09:00"), to: at("09:00") + 7 * 86400000 }
+  const free = async (query) => {
+    const result = await run({ route: "free", durationMinutes: 60, ...query }, busy)
+    return result.free?.map((f) => [f.start.slice(5, 16), f.end.slice(5, 16)]) ?? result
+  }
+  assert.deepEqual(await free({ ...week, between: "09:00-17:00", weekdays: ["tue", "wed"] }), [
+    ["12-22T09:00", "12-22T10:00"],
+    ["12-22T11:00", "12-22T17:00"],
+    ["12-23T09:00", "12-23T17:00"],
+  ])
+  // The free hour before the meeting no longer fits.
+  assert.deepEqual(await free({ bufferMinutes: 15, to: at("12:30") }), [
+    ["12-22T11:15", "12-22T12:30"],
+  ])
+  assert.deepEqual(await free({ ...week, weekdays: ["sat", "sun"] }), [
+    ["12-26T00:00", "12-28T00:00"],
+  ])
+  const first = await run(
+    { route: "free", durationMinutes: 60, ...week, between: "09:00-17:00", limit: 1 },
+    busy,
+  )
+  assert.equal(first.free.length, 1)
+  assert.equal(first.more, true)
+  for (const query of [
+    { between: "17:00-09:00" },
+    { between: "9-17" },
+    { weekdays: ["monday"] },
+    { limit: 0 },
+  ])
+    assert.equal(await free(query), "invalid_request")
+  assert.equal(await run({ route: "busy", bufferMinutes: 5 }), "invalid_request")
+})
+
+test("a busy time just outside the window still needs its buffer", async () => {
+  const early = [{ calendarId: "a", start: at("08:00"), end: at("08:55"), blocksTime: true }]
+  const { free } = await run({ route: "free", durationMinutes: 30, bufferMinutes: 15 }, early)
+  assert.equal(free[0].start.slice(11, 16), "09:10")
+})
+
+test("search covers a year but never calendars shared as busy times", async () => {
+  const year = { from: window.from, to: window.from + 365 * 86400000 }
+  const match = events.filter((e) => e.title === "Meet")
+  const result = await run({ route: "events", search: "meet", ...year }, match, grants, (asked) =>
+    assert.deepEqual(
+      asked.map((s) => s.id),
+      ["a"],
+    ),
+  )
+  assert.equal(result.events[0].title, "Meet")
+  assert.deepEqual(result.notSearched, ["b"])
+  const only = await run({ route: "events", search: "meet" }, [], [grants[1]], () => assert.fail())
+  assert.deepEqual([only.events, only.notSearched], [[], ["b"]])
+  assert.equal(await run({ route: "events", ...year }), "invalid_request")
+  assert.equal(await run({ route: "free", durationMinutes: 5, search: "x" }), "invalid_request")
+  const many = Array.from({ length: 101 }, () => match[0])
+  const capped = await run({ route: "events", search: "meet" }, many)
+  assert.deepEqual([capped.events.length, capped.more], [100, true])
+})
+
+test("search ignores case, accents and word order", () => {
+  const found = matcher("cafe  JOSÉ")
+  assert.ok(found(["Lunch with José", "Café Noord"]))
+  assert.ok(!found(["Café Noord", undefined]))
 })

@@ -70,6 +70,11 @@ struct Whenkit {
     }
 
     @MainActor static func execute() async -> Reply {
+        if CommandLine.arguments.count > 1, !["status", "ask-again"].contains(CommandLine.arguments[1]) {
+            // Without this, VoiceOver cannot read the windows. The request path is not a document to open.
+            UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+            NSApplication.shared.finishLaunching()
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "consent" {
             let url = URL(fileURLWithPath: CommandLine.arguments[2])
             guard let data = try? Data(contentsOf: url),

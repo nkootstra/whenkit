@@ -11,6 +11,7 @@
 - Let agents look for free time within working hours, on chosen weekdays and with travel time around your events.
 - Show in `whenkit added` which dates of a series changed and who removed an event, and tell agents when the hourly limit is why you were asked.
 - Read calendar names and events with long text that failed before.
+- Let VoiceOver read the Whenkit windows. macOS could not see what was in them before.
 - Tell agents how you can turn on adding events, instead of saying that Whenkit cannot do it.
 
 ## 0.3.0

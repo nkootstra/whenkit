@@ -476,12 +476,20 @@ test("a series that changed halfway stays under control and says so", async (t) 
   const lines = log.mock.calls.map((c) => c.arguments[0])
   assert.ok(lines.some((l) => /^  From .*8.*2099.*: now “Diving”$/.test(l)))
   assert.ok(lines.some((l) => /^  .*15.*2099.*: cancelled$/.test(l)))
+  const gone = await removeEvent(file, { id }, undefined, half.bind(null, "removed"))
+  assert.match(gone.note, /did not update every date/)
+  assert.equal(
+    await addedCommand(["added", "remove", id], false, true, half.bind(null, "removed")),
+    4,
+  )
+  // What is left can still be removed.
   let request
   await removeEvent(file, { id }, undefined, async (raw) => {
     request = JSON.parse(raw)
     return reply("removed")
   })
   assert.deepEqual(request.parts, parts)
+  await assert.rejects(removeEvent(file, { id }, undefined, never), /already removed/)
 })
 
 test("several events share one window, and the user can leave some out", async () => {

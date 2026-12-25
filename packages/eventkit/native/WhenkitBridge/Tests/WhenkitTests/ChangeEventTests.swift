@@ -254,7 +254,11 @@ private final class Series: EKEventStore {
     #expect(store.answer(store.request(.remove, date: "2027-03-18")).status == "ask")
     var rename = store.request(.change, date: "2027-03-18")
     rename.notes = "Bring fins"
-    #expect(store.answer(rename, ask: { _ in .alertFirstButtonReturn }).status == "changed")
+    let renamed = store.answer(rename) { alert in
+        #expect(alert.informativeText.contains("This date was changed before."))
+        return .alertFirstButtonReturn
+    }
+    #expect(renamed.status == "changed")
     #expect(store.dates[2].notes == "Bring fins" && store.log == ["save 18 one"])
     #expect(store.answer(store.request(.remove, date: "2027-03-11")).status == "removed")
 }

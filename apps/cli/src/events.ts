@@ -587,8 +587,8 @@ async function apply(
   )
   const done = request.action === "remove" ? "removed" : "changed"
   if (status !== done && status !== "missing") throw notChanged(status)
-  // Without a date, removing takes the whole event.
-  const all = done === "removed" && (gone || !request.date)
+  // Without a date, removing takes the whole event. If that stopped halfway, the rest can still go.
+  const all = done === "removed" && (gone || (!request.date && !partial))
   const removed = status === "missing" ? "owner" : all ? by : undefined
   await record((events) => {
     const saved = events.find((e) => e.id === entry.id)
@@ -822,7 +822,11 @@ export async function addedCommand(
     const entry = find(id, () => true)
     console.error("Answer in the Whenkit window.")
     try {
-      await apply(entry, { action: "remove" }, () => {}, "owner", ask)
+      const { partial } = await apply(entry, { action: "remove" }, () => {}, "owner", ask)
+      if (partial) {
+        console.error("Some dates of " + text(entry.title) + " are still there. Try again.")
+        return 4
+      }
     } catch (error) {
       if (!(error instanceof ClientError) || error.code !== "declined") throw error
       console.error("Kept " + text(entry.title) + ". Nothing was removed.")

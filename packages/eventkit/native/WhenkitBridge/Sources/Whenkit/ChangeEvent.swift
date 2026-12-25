@@ -150,6 +150,7 @@ struct Change: Decodable {
         if !fields.isEmpty { lines.append(fields.joined(separator: "\n")) }
         if event.hasRecurrenceRules || date != nil, let scope { lines.append(scope) }
         if event.hasAttendees { lines.append("This event has guests. They may get a message about it.") }
+        else if date != nil, event.isDetached { lines.append("This date was changed before.") }
         else if !untouched { lines.append("This event was edited after Whenkit added it.") }
         let place = event.calendar.map { "\($0.source.title) — \($0.title)" } ?? "your calendar"
         lines.append(client.map { "Requested by \($0). In \(place)." } ?? "In \(place).")

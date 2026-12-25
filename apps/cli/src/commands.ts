@@ -1,4 +1,5 @@
-import { addedCommand, addingMode, agentEvents } from "./events.js"
+import { addedCommand } from "./events.js"
+import { agentTools, changesCommand } from "./changes.js"
 import { nativeApproval } from "./access.js"
 import { connectionCommand, doctor, setupChoices, setupMenu } from "./connections.js"
 import { keepProviders, runWithProviders } from "./providers.js"
@@ -89,10 +90,7 @@ export async function execute(args: string[], plain: string[], json: boolean) {
     if (args.length !== 1) throw invalidOptions(cmd)
     const { mcp } = await import("./mcp.js")
     keepProviders()
-    await mcp(
-      scoped ? fetch : notConnected,
-      file !== undefined && addingMode(file) !== "off" ? agentEvents(file) : undefined,
-    )
+    await mcp(scoped ? fetch : notConnected, file !== undefined ? agentTools(file) : undefined)
     return 0
   }
   if (scoped)
@@ -135,6 +133,7 @@ export async function execute(args: string[], plain: string[], json: boolean) {
     return 0
   }
   if (cmd === "added") return addedCommand(plain, json, interactive)
+  if (cmd === "changes") return changesCommand(plain, json, interactive)
   if (cmd === "agent" && (action === "list" || action === "inspect"))
     return inspectProfiles(plain, json, interactive)
   if (cmd === "connections" && plain.length === 1)

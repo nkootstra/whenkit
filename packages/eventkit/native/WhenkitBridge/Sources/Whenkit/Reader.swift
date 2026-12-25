@@ -19,6 +19,8 @@ struct Occurrence: Encodable {
     let location: String?
     let coordinates: Position?
     var ignored: Bool?
+    // Lets an agent change this event later.
+    var key: String?
 
     init(start: Int64, end: Int64, blocksTime: Bool, agenda: Bool, locations: Bool,
          title: @autoclosure () -> String?, location: @autoclosure () -> String?,
@@ -57,6 +59,8 @@ private struct Selection: Decodable {
     let agenda: Bool
     let locations: Bool
     let details: Bool?
+    // Versions before 0.5 refuse a reply with keys.
+    let keys: Bool?
 }
 
 private struct Request: Decodable {
@@ -173,6 +177,7 @@ private func query(_ request: Request, store: EKEventStore, access: () -> String
             if selection.agenda && selection.locations && selection.details == true {
                 item.details = EventDetails(event)
             }
+            if selection.agenda && selection.keys == true { item.key = Own.key(event) }
             if event.isAllDay && selection.agenda {
                 item.startDate = day.string(from: start)
                 item.endDate = day.string(from: end)

@@ -65,29 +65,40 @@ const Entry = z.object({
 export type Entry = z.infer<typeof Entry>
 const File = z.object({ version: z.literal(1), events: z.array(Entry) })
 
-const file = join(directory, "added.json")
-const kept = 1000
-
-export function readAdded(): Entry[] {
+function parse<A>(name: string, read: (value: unknown) => A[]): A[] {
+  const file = join(directory, name + ".json")
   if (!existsSync(file)) return []
   verifyOwner(file, "file")
   try {
-    return File.parse(JSON.parse(readFileSync(file, "utf8"))).events
+    return read(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     throw new ClientError(
-      "Cannot read the list of added events. Move ~/.whenkit/added.json away to start a new one. Your calendar stays as it is.",
+      "Cannot read the list of " +
+        (name === "added" ? "added events" : "changes") +
+        ". Move ~/.whenkit/" +
+        name +
+        ".json away to start a new one. Your calendar stays as it is.",
       4,
       "unreadable_history",
-      "whenkit added --help",
+      "whenkit " + name + " --help",
     )
   }
 }
 
-// Two sessions can add at the same time, so wait for the other one.
-export async function updateAdded(change: (events: Entry[]) => void) {
+export const readAdded = () => parse("added", (value) => File.parse(value).events)
+export const updateAdded = (change: (events: Entry[]) => void) =>
+  update("added", readAdded, change, (events) => ({ version: 1, events: events.slice(-1000) }))
+
+// Two sessions can save at the same time, so wait for the other one.
+async function update<A>(
+  name: string,
+  read: () => A[],
+  change: (items: A[]) => void,
+  content: (items: A[]) => object,
+) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   verifyOwner(directory, "directory")
-  const lock = join(directory, "added.lock")
+  const lock = join(directory, name + ".lock")
   for (let tries = 0; ; tries++) {
     try {
       acquire(lock)
@@ -98,24 +109,50 @@ export async function updateAdded(change: (events: Entry[]) => void) {
     }
   }
   try {
-    const events = readAdded()
-    change(events)
+    const items = read()
+    change(items)
     const temp = join(directory, randomUUID())
-    writeFileSync(temp, JSON.stringify({ version: 1, events: events.slice(-kept) }), {
-      mode: 0o600,
-      flag: "wx",
-    })
-    renameSync(temp, file)
+    writeFileSync(temp, JSON.stringify(content(items)), { mode: 0o600, flag: "wx" })
+    renameSync(temp, join(directory, name + ".json"))
   } finally {
     rmdirSync(lock)
   }
 }
 
-export const newId = () => "evt_" + randomBytes(4).toString("hex")
+const times = { title: z.string(), start: z.string(), end: z.string() }
+export const Times = z.object(times)
+// Changes that agents made, in their own file, because older versions refuse one they do not know.
+const Change = z.object({
+  id: z.string(),
+  agent: z.string(),
+  label: z.string(),
+  calendar: z.string(),
+  ref: z.string(),
+  at: z.number(),
+  was: Times,
+  now: Times,
+  later: z.boolean().optional(),
+  silent: z.boolean().optional(),
+  // Encrypted by the app. Without it, Whenkit cannot take the change back.
+  undo: z.string().optional(),
+  undone: z.number().optional(),
+  // For an event Whenkit added, its ID and what added.json said before.
+  event: z.string().optional(),
+  entry: Entry.pick({ title: true, start: true, end: true, dates: true }).optional(),
+})
+export type Change = z.infer<typeof Change>
+const Changes = z.object({ version: z.literal(1), changes: z.array(Change) })
+export const readChanges = () => parse("changes", (value) => Changes.parse(value).changes)
+export const updateChanges = (change: (changes: Change[]) => void) =>
+  update("changes", readChanges, change, (changes) => ({
+    version: 1,
+    // The window promised an undo, so those stay for a week even if there are many.
+    changes: changes
+      .filter(
+        (c, i) =>
+          i >= changes.length - 500 || (c.undo && !c.undone && c.at > Date.now() - 7 * 86400000),
+      )
+      .slice(-5000),
+  }))
 
-export function silentCount(events: readonly Entry[], agent: string, now = Date.now()) {
-  return events
-    .filter((e) => e.agent === agent)
-    .flatMap((e) => e.log)
-    .filter((l) => l.silent && l.at > now - 3600000).length
-}
+export const newId = (kind = "evt") => kind + "_" + randomBytes(4).toString("hex")

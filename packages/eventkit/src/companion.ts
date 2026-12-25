@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { promisify } from "node:util"
-type Mode = "status" | "auth" | "probe" | "consent" | "add" | "change" | "silent" | "ask-again"
+type Mode =
+  "status" | "auth" | "probe" | "consent" | "add" | "change" | "silent" | "limit" | "ask-again"
 
 export const execute = promisify(execFile)
 const requirement =
@@ -17,6 +18,7 @@ const timeouts: Record<Mode, number> = {
   add: 330_000,
   change: 330_000,
   silent: 330_000,
+  limit: 330_000,
   auth: 0,
   probe: 0,
 }
@@ -32,7 +34,7 @@ export async function launch(app: string, mode: Mode, request?: string, signal?:
     const file = join(dir, "reply")
     await writeFile(file, "", { mode: 0o600 })
     const inputs = []
-    if (["consent", "add", "change", "silent", "ask-again"].includes(mode) && request) {
+    if (["consent", "add", "change", "silent", "limit", "ask-again"].includes(mode) && request) {
       const path = join(dir, "request")
       await writeFile(path, request, { mode: 0o600, flag: "wx" })
       inputs.push(path)

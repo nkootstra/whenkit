@@ -6,6 +6,7 @@ import { Effect, Result } from "effect"
 import { CalendarReader, read, type Query, type Route } from "@whenkit/core"
 import { type Config, digest, load, socketPath } from "./grants.js"
 import { publicGrant } from "./access.js"
+import type { remember } from "./own.js"
 import { localZone } from "./zone.js"
 
 import { host, port, origin, responses, toolFields } from "./protocol.js"
@@ -60,6 +61,8 @@ export const readProfile = Effect.fn("Whenkit.readProfile")(function* (
   route: string,
   params: URLSearchParams,
   tz: string,
+  // Gives an event an ID that its agent can use to change it.
+  identify?: (key: string, event: Parameters<typeof remember>[2]) => string,
 ) {
   let response
   if (route === "calendars") {
@@ -80,6 +83,13 @@ export const readProfile = Effect.fn("Whenkit.readProfile")(function* (
       return { error: code, connection } as const
     }
     response = result.success
+    if ("events" in response)
+      response = {
+        ...response,
+        events: response.events.map(({ key, ...event }) =>
+          key && identify ? { id: identify(key, event), ...event } : event,
+        ),
+      }
   }
   return { data: responses[route].parse(response) } as const
 })

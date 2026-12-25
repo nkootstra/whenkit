@@ -67,6 +67,7 @@ function reader(bridge: Bridge) {
           agenda,
           locations,
           ...(agenda && locations && details ? { details: true } : {}),
+          ...(agenda ? { keys: true } : {}),
         })
       }
       const { results } = yield* request({
@@ -88,6 +89,7 @@ function reader(bridge: Bridge) {
                 !(grant.agenda && grant.locations && grant.details)) ||
               (!grant.agenda &&
                 (event.title !== undefined ||
+                  event.key !== undefined ||
                   event.startDate !== undefined ||
                   event.endDate !== undefined)) ||
               (!grant.locations && (event.location !== undefined || event.coordinates)),

@@ -81,7 +81,19 @@ Changing one date of a series detaches that date. Changing a date and every late
 
 `added.json` also holds the request behind each event, so a repeated request finds the existing event instead of adding another. This compares only with events the same agent added, because a match with other events would reveal them. If the file cannot be read, every event needs a click.
 
-With `silent`, the app skips the window only if its own keychain item names the same agent and calendar. Only the approval window creates that item, so a changed `grants.json` falls back to asking. The app refuses an item made by another program and never lets macOS offer to unlock one. The event must also match its receipt and have no guests. Turning it off, unsharing the calendar or disconnecting the agent empties the item and then deletes it. macOS lets a newer build change an item from an older one but not delete it, so an empty item can stay. The CLI allows 10 silent actions an hour per agent. The app does not enforce this limit. A process with a shell under the same account can start the app with a known agent ID while the approval exists. This follows from the operating system account being the trust boundary.
+With `silent`, the app skips the window only if its own keychain item names the same agent and calendar. Only the approval window creates that item, so a changed `grants.json` falls back to asking. The app refuses an item made by another program and never lets macOS offer to unlock one. The event must also match its receipt and have no guests. Turning it off, unsharing the calendar or disconnecting the agent empties the item and then deletes it. macOS lets a newer build change an item from an older one but not delete it, so an empty item can stay. A process with a shell under the same account can start the app with a known agent ID while the approval exists. This follows from the operating system account being the trust boundary.
+
+The app counts silent actions per agent in the keychain and asks again after 50 in an hour. The owner can change that limit in a window. Two sessions of one agent that act at the same moment can be counted once.
+
+## Changing the owner's events
+
+An MCP session asks the reader for a key with each event of a calendar shared with titles. The key holds the event's identifier, its start and a fingerprint of its content. Events with guests and read-only calendars get none. The session keeps the keys in memory and gives the agent short IDs. HTTP and terminal output have no IDs.
+
+A change sends the key back. The app looks for one event with that identifier, start and fingerprint, and otherwise refuses. It never returns a receipt for such an event, because a receipt would let the agent remove it under the permission for added events. Changing without asking has its own keychain item with a list of calendars per agent. The `edits` flag on a grant only lets setup show and end it.
+
+The app skips the window only for a change it can take back. That excludes splitting a series, and reminders tied to a place, which EventKit cannot recreate.
+
+Before saving, the app notes every field a change can overwrite. It returns that together with the result, encrypted with a key derived from the one in the keychain, and the CLI stores it in `changes.json`. The encryption keeps notes the agent never saw out of a readable file, and an edited record cannot write to the calendar. Undo restores only the fields the change touched. It needs the same permission as the change, and asks if one of those fields was edited since. Undoing a silent change is free. Undoing one the owner approved in a window counts toward the hourly limit. `changes.json` is separate from `added.json` because older versions reject unknown entries.
 
 Neither terminal detection nor file modes isolate processes running as the same user. The profile name is a caller-supplied label. Only connect trusted local clients this way. For untrusted tools, isolate the processes and expose only a scoped interface.
 

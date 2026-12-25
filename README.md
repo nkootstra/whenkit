@@ -108,7 +108,13 @@ Use the [Whenkit skill](skills/whenkit/SKILL.md), [agent-assisted setup on macOS
 
 This is off until you turn it on, and needs macOS 14 or later on Apple Silicon. Run `npx whenkit setup`, choose the agent and then **Let it add events…**. Pick one calendar and open a new session in that agent. Ask something like “Find an hour for the dentist on Friday and add it” or “Plan three gym sessions next week.”
 
-A window shows what will be added and anything it overlaps. Nothing is added until you click **Add Event**. For several events, clear the ones you do not want. The agent can also change or remove events it added, including one date of a repeating event. It cannot touch your other ones. Run `npx whenkit added` to see what your agents did. To skip the window, choose **Add events without asking…** in the same menu. See [how adding events works](apps/cli/README.md#add-events) before you do.
+A window shows what will be added and anything it overlaps. Nothing is added until you click **Add Event**. For several events, clear the ones you do not want. The agent can also change or remove events it added, including one date of a repeating event. Run `npx whenkit added` to see what your agents did. To skip the window, choose **Add events without asking…** in the same menu. See [how adding events works](apps/cli/README.md#add-events) before you do.
+
+### Let an agent change your events
+
+Ask something like “Move my 3 o'clock to 4.” This works for Apple calendars you share with Titles or more, on Apple Silicon. The first time, a window shows the change. Choose **Change Event** for this one, or **Always Allow** to stop being asked for that agent and calendar. Whenkit leaves events with guests alone, and an agent cannot remove your events.
+
+If something is wrong, say “undo that”, or run `npx whenkit changes`. See [how changing events works](apps/cli/README.md#change-your-own-events).
 
 ## Troubleshooting
 

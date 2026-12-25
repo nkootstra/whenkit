@@ -45,6 +45,12 @@ struct Reply: Encodable {
     var gone: Bool? = nil
     // The main change is saved, but some dates of the series could not follow.
     var partial: Bool? = nil
+    // Takes this change back. Missing if Whenkit cannot.
+    var undo: Data? = nil
+    // The owner no longer wants to be asked about this calendar.
+    var always: Bool? = nil
+    // The owner was asked because the agent used up its changes for this hour.
+    var limited: Bool? = nil
 }
 
 func permission() -> String {
@@ -99,6 +105,10 @@ struct Whenkit {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "silent" {
             NSApplication.shared.activate(ignoringOtherApps: true)
             return SilentAdding.answer(path: CommandLine.arguments[2])
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "limit" {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            return Budget.answer(path: CommandLine.arguments[2])
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "ask-again" {
             return SilentAdding.forget(path: CommandLine.arguments[2])

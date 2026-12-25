@@ -492,7 +492,7 @@ export async function changeAccess(label: string, approve?: Approve) {
       ref: calendar.ref,
       alias: aliases[i],
       ...grantAccess(mode),
-      ...keepWriting(calendar.ref, old),
+      ...keepWriting(calendar.ref, old, grantAccess(mode).access),
     }))
   }
   if (!grants?.length)

@@ -2,19 +2,22 @@ import AppKit
 import CryptoKit
 import EventKit
 
-// A change to an event Whenkit added, or its removal. Works only with a receipt this app signed.
+// A change to an event, or its removal. An event Whenkit added comes with a receipt this app signed.
+// The owner's own events can only be changed, and have their own permission.
 struct Change: Decodable {
-    enum Action: String, Decodable { case change, remove, check }
+    enum Action: String, Decodable { case change, remove, check, undo }
 
     let action: Action
-    let receipt: Receipt
+    var receipt: Receipt!
+    var own: Own?
+    // Takes back an earlier change instead.
+    var undo: Data?
     // Changing a series from some date on splits it. These are the parts after the first.
     var parts: [Receipt]?
     // Missing when the owner removes an event in the terminal.
     var client: String?
     var agent: String?
     var silent: Bool?
-    var limited: Bool?
     var title: String?
     var start: Int64?
     var end: Int64?
@@ -32,9 +35,36 @@ struct Change: Decodable {
     // Without a way to show a window, the caller learns that it has to open one.
     @MainActor func run(store: EKEventStore, access: () -> String, wanted: () -> Bool = { true },
                         allowed: (String) -> CalendarKey? = SilentAdding.allowed,
+                        changing: (String) -> [CalendarKey] = SilentChanging.allowed,
+                        always: (String, String, CalendarKey) -> Bool = SilentChanging.allow,
+                        spend: (String, Int) -> Bool = Budget.spend,
                         key: () -> SymmetricKey? = Receipt.key,
                         ask: ((NSAlert) -> NSApplication.ModalResponse)? = { $0.runModal() }) -> Reply {
         guard access() == "fullAccess" else { return Reply(status: "denied") }
+        if action == .undo {
+            guard let undo = undo.flatMap({ Undo.open($0, key: key) }) else { return Reply(status: "unknown") }
+            return undo.run(agent: agent, client: client, silent: silent == true, store: store, access: access, wanted: wanted,
+                            allowed: { undo.added ? allowed($0) == undo.calendar : changing($0).contains(undo.calendar) },
+                            spend: spend, key: key, ask: ask)
+        }
+        if own != nil {
+            // A receipt that came along would skip the checks below.
+            guard receipt == nil, parts == nil, action == .change, let agent else { return Reply(status: "failed") }
+            let (found, status) = located(agent, in: store, key: key)
+            guard let found else { return Reply(status: status) }
+            return found.change(store: store, access: access, wanted: wanted, allowed: allowed, changing: changing, always: always,
+                                spend: spend, key: key, ask: ask)
+        }
+        guard receipt != nil else { return Reply(status: "failed") }
+        return change(store: store, access: access, wanted: wanted, allowed: allowed, changing: changing, always: always,
+                      spend: spend, key: key, ask: ask)
+    }
+
+    @MainActor private func change(store: EKEventStore, access: () -> String, wanted: () -> Bool,
+                                   allowed: (String) -> CalendarKey?, changing: (String) -> [CalendarKey],
+                                   always: (String, String, CalendarKey) -> Bool, spend: (String, Int) -> Bool,
+                                   key: () -> SymmetricKey?,
+                                   ask: ((NSAlert) -> NSApplication.ModalResponse)?) -> Reply {
         guard receipts.allSatisfy({ $0.valid(key: key) && $0.agent == receipt.agent && $0.calendar == receipt.calendar }),
               agent == nil || agent == receipt.agent else { return Reply(status: "unknown") }
         func find() -> [EKEvent] { receipts.compactMap { $0.find(in: store) } }
@@ -51,22 +81,60 @@ struct Change: Decodable {
         // One date can differ from the rest of its series only because someone changed it.
         let untouched = receipts.allSatisfy { receipt in receipt.find(in: store).map(receipt.untouched) ?? true }
             && (date == nil || (!event.isDetached && !event.hasAttendees && series.contains { $0.title == event.title }))
-        if silent == true, untouched, let agent, allowed(agent) == receipt.calendar {
-            guard wanted() else { return Reply(status: "cancelled") }
-            var reply = save(event, time, series, in: store, key: key)
-            reply.silent = true
-            return reply
+        let reversible = reversible(event)
+        let trusted = agent.map { agent in
+            // Nobody asked the owner, so it must be possible to take it back.
+            own == nil ? untouched && allowed(agent) == receipt.calendar : reversible && !event.hasAttendees && changing(agent).contains(receipt.calendar)
+        } ?? false
+        var limited: Bool?
+        if silent == true, trusted, let agent {
+            if spend(agent, 1) {
+                guard wanted() else { return Reply(status: "cancelled") }
+                var reply = save(event, time, series, counted: true, in: store, key: key)
+                reply.silent = true
+                return reply
+            }
+            limited = true
         }
         guard let ask else { return Reply(status: "ask") }
         NSApplication.shared.activate(ignoringOtherApps: true)
-        let shown = Receipt.issue(for: event, agent: receipt.agent, key: key)
-        guard ask(alert(for: event, time, untouched: untouched, in: store)) == .alertFirstButtonReturn, wanted()
-        else { return Reply(status: "cancelled") }
+        let (shown, print) = (Receipt.issue(for: event, agent: receipt.agent, key: key), Own.print(event))
+        let offer = own != nil && reversible && !trusted
+        let answer = ask(alert(for: event, time, untouched: untouched, reversible: reversible, offer: offer,
+                               limited: limited == true, in: store))
+        let forever = offer && answer == .alertSecondButtonReturn
+        guard answer == .alertFirstButtonReturn || forever, wanted() else { return Reply(status: "cancelled") }
         // Save only what the window showed.
         guard access() == "fullAccess", case let series = find(), let event = target(series, in: store),
-              Receipt.issue(for: event, agent: receipt.agent, key: key) == shown
+              Receipt.issue(for: event, agent: receipt.agent, key: key) == shown, Own.print(event) == print
         else { return Reply(status: "failed") }
-        return save(event, time, series, in: store, key: key)
+        var reply = save(event, time, series, counted: false, in: store, key: key)
+        reply.limited = limited
+        if forever, reply.status == "changed", let agent, always(agent, client ?? "An agent", receipt.calendar) { reply.always = true }
+        return reply
+    }
+
+    // The same request for the event the agent meant, with a receipt that never leaves the app.
+    private func located(_ agent: String, in store: EKEventStore, key: () -> SymmetricKey?) -> (Change?, String) {
+        guard let own, date == nil else { return (nil, "failed") }
+        guard let event = own.find(in: store) else { return (nil, "stale") }
+        guard !event.hasAttendees else { return (nil, "guests") }
+        let repeats = event.hasRecurrenceRules || event.isDetached
+        guard repeats || later != true else { return (nil, "no_date") }
+        // A date that was changed on its own no longer leads to the later ones.
+        guard later != true || !event.isDetached else { return (nil, "detached") }
+        let first = repeats ? Receipt.series(event.eventIdentifier).flatMap(store.event(withIdentifier:)) : event
+        guard let first, let start = event.startDate, let receipt = Receipt.issue(for: first, agent: agent, key: key)
+        else { return (nil, "missing") }
+        var found = self
+        found.receipt = receipt
+        if repeats { found.date = EventTime.text(day: start) }
+        return (found, "")
+    }
+
+    // A change to a series can split it, and EventKit cannot join the parts again.
+    private func reversible(_ event: EKEvent) -> Bool {
+        action == .change && later != true && (single || !event.hasRecurrenceRules) && repeats == nil && Look(event)?.alarms != nil
     }
 
     private var receipts: [Receipt] { [receipt] + (parts ?? []) }
@@ -134,7 +202,8 @@ struct Change: Decodable {
         return later == true ? "This applies to \(text) and every later date." : "Only \(text). The other dates stay."
     }
 
-    @MainActor private func alert(for event: EKEvent, _ time: EventTime?, untouched: Bool, in store: EKEventStore) -> NSAlert {
+    @MainActor private func alert(for event: EKEvent, _ time: EventTime?, untouched: Bool, reversible: Bool, offer: Bool, limited: Bool,
+                                  in store: EKEventStore) -> NSAlert {
         let removing = action == .remove
         let now = event.startDate.flatMap { start in event.endDate.map { end in EventTime(from: start, to: end, allDay: event.isAllDay).text() } }
         let alert = NSAlert()
@@ -150,28 +219,43 @@ struct Change: Decodable {
         if !fields.isEmpty { lines.append(fields.joined(separator: "\n")) }
         if event.hasRecurrenceRules || date != nil, let scope { lines.append(scope) }
         if event.hasAttendees { lines.append("This event has guests. They may get a message about it.") }
+        else if own != nil { if !reversible { lines.append("Whenkit can’t undo this.") } }
         else if date != nil, event.isDetached { lines.append("This date was changed before.") }
         else if !untouched { lines.append("This event was edited after Whenkit added it.") }
         let place = event.calendar.map { "\($0.source.title) — \($0.title)" } ?? "your calendar"
         lines.append(client.map { "Requested by \($0). In \(place)." } ?? "In \(place).")
-        if limited == true { lines.append(Suggestion.limitNote) }
+        if limited { lines.append(Suggestion.limitNote) }
+        if offer, let agent {
+            lines.append("With Always Allow, it can change any event without guests in this calendar. " + Budget.text(agent)
+                + " A website or file it reads could trick it. You can undo each change.")
+        }
         alert.informativeText = lines.joined(separator: "\n\n")
         let button = date == nil ? "Event" : later == true ? "These Dates" : "This Date"
         alert.addButton(withTitle: (removing ? "Remove " : "Change ") + button).keyEquivalent = ""
+        if offer { alert.addButton(withTitle: "Always Allow").keyEquivalent = "" }
         alert.addButton(withTitle: "Keep As Is").keyEquivalent = "\u{1b}"
         return alert
     }
 
-    private func save(_ event: EKEvent, _ time: EventTime?, _ series: [EKEvent], in store: EKEventStore,
+    private func save(_ event: EKEvent, _ time: EventTime?, _ series: [EKEvent], counted: Bool, in store: EKEventStore,
                       key: () -> SymmetricKey?) -> Reply {
         guard let rules = plan(event, time, in: store) else { return Reply(status: "failed") }
         // Apple Calendar changes linked parts along with the first one, but other calendar services do not.
         let parts = others(than: event, in: series).compactMap { Receipt.issue(for: $0, agent: receipt.agent, key: key) }
         let (from, old) = (single || !event.hasRecurrenceRules ? nil : event.startDate, event.title)
+        let before = reversible(event) ? Look(event) : nil
         let skipped = skips(event, time, rules, in: store)
         do { try apply(to: event, time, rules, in: store) } catch {
             store.reset()
             return Reply(status: "failed")
+        }
+        let undo = before.flatMap { before in
+            Look(event).flatMap { after in
+                (event.eventIdentifier as String?).flatMap {
+                    Undo(agent: receipt.agent, calendar: receipt.calendar, event: $0, external: event.calendarItemExternalIdentifier,
+                         repeats: single, added: own == nil, counted: counted, before: before, after: after).sealed(key: key)
+                }
+            }
         }
         // The first date can be the one that changed, and that is what a receipt describes.
         var left = receipts
@@ -188,11 +272,13 @@ struct Change: Decodable {
             store.reset()
             partial = true
         }
+        // With a receipt, an agent could remove the owner's own event.
+        if own != nil { return Reply(status: "changed", partial: partial, undo: undo) }
         var seen = Set<String?>()
         let issued = left.compactMap { $0.find(in: store) }.filter { seen.insert(Receipt.series($0.eventIdentifier)).inserted }
             .compactMap { Receipt.issue(for: $0, agent: receipt.agent, key: key) }
         return Reply(status: action == .remove ? "removed" : "changed", receipt: issued.first,
-                     parts: issued.count > 1 ? Array(issued.dropFirst()) : nil, gone: issued.isEmpty ? true : nil, partial: partial)
+                     parts: issued.count > 1 ? Array(issued.dropFirst()) : nil, gone: issued.isEmpty ? true : nil, partial: partial, undo: undo)
     }
 
     private func rest(of event: EKEvent, after start: Date, in store: EKEventStore) -> [EKEvent] {

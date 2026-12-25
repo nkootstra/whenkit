@@ -10,7 +10,8 @@ import {
   missingGrants,
   unreadable,
 } from "./missing.js"
-import { prepareProviders, runWithProviders } from "./providers.js"
+import { remember } from "./own.js"
+import { prepareProviders, quickChange, runWithProviders } from "./providers.js"
 import { newCalendars } from "./seen.js"
 import { readProfile } from "./server.js"
 import { localZone } from "./zone.js"
@@ -46,7 +47,16 @@ export async function directRead(
   const [result, items] = await runWithProviders(
     config,
     Effect.gen(function* () {
-      const result = yield* readProfile(profile, route, params, localZone())
+      const result = yield* readProfile(
+        profile,
+        route,
+        params,
+        localZone(),
+        // Only a session of an agent can use the IDs.
+        file !== undefined && quickChange()
+          ? (key, event) => remember(profile.grants, key, event)
+          : undefined,
+      )
       if (result.error || route === "calendars") return [result, undefined] as const
       const listed = yield* Effect.result(CalendarReader.use((r) => r.inventory))
       return [result, Result.isSuccess(listed) ? listed.success : undefined] as const

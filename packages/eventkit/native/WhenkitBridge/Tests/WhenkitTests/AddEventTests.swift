@@ -132,12 +132,13 @@ private final class Store: EKEventStore {
 @MainActor @Test func silentAddingNeedsTheAppsOwnRecordForThisAgentAndCalendar() {
     _ = NSApplication.shared
     var windows = 0
+    var limit = 1
     func add(_ store: Store, silent: Bool?, agent: String?, record: CalendarKey?, wanted: Bool = true) -> String {
         var suggestion = store.suggestion
         suggestion.silent = silent
         suggestion.agent = agent
         return suggestion.add(store: store, access: { "fullAccess" }, wanted: { wanted },
-                              allowed: { $0 == "a" ? record : nil }, run: { _ in
+                              allowed: { $0 == "a" ? record : nil }, spend: { $1 <= limit }, run: { _ in
             windows += 1
             return .alertSecondButtonReturn
         }).status
@@ -156,6 +157,8 @@ private final class Store: EKEventStore {
         #expect(add(store, silent: silent, agent: agent, record: record) == "cancelled")
     }
     #expect(windows == 6 && store.saved.count == 1)
+    limit = 0
+    #expect(add(store, silent: true, agent: "a", record: key) == "cancelled" && windows == 7)
 }
 
 @MainActor @Test func turningOnSilentAddingTakesAClickAndASavedRecord() {

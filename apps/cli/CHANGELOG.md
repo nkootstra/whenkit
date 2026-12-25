@@ -1,5 +1,11 @@
 # whenkit
 
+## 0.5.0
+
+- Let agents move or edit your own events, such as “move my 3 o'clock to 4”. There is nothing to turn on first. A window shows the first change, and **Always Allow** stops asking for that agent and calendar. Events with guests stay as they are, and agents cannot remove your events.
+- Undo changes. Tell the agent “undo that”, or run `whenkit changes` to see what agents changed and put it back. Undo brings back the old title, time, location, notes and reminders.
+- Let agents make 50 changes an hour without asking instead of 10. This also applies if you already chose **Add Without Asking**. Set it to 10, 50 or no limit with **Hourly limit…** in `whenkit setup`. An edited settings file no longer resets the count.
+
 ## 0.4.0
 
 - Answer agents much faster. Whenkit keeps its Mac app and downloaded subscriptions ready for a few minutes instead of starting over for every question. A subscription can be up to a minute old. A failed read still never shows time as free.

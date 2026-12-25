@@ -113,7 +113,7 @@ export async function chooseGrants(
       alias,
       id: old?.id ?? "cal_" + randomUUID(),
       ...grantAccess(mode),
-      ...keepWriting(ref, old),
+      ...keepWriting(ref, old, grantAccess(mode).access),
     }
     grants.push(grant)
     review.push(reviewChange(displayCalendar(calendar), grant, old))
@@ -148,7 +148,7 @@ export async function replaceGone(
     if (await confirm("Share them again with the same access?")) {
       for (const [old, calendar] of returned) {
         gone.delete(old)
-        const { silent: _, ...grant } = old
+        const { silent: _, edits: __, ...grant } = old
         result.push({ ...grant, ref: calendar.ref })
       }
       if (!gone.size) return result
@@ -233,7 +233,7 @@ export async function revokeProfile(config: Config, label: string) {
   if (!(await confirm(prompt)))
     throw new ClientError("No changes saved.", 2, "cancelled", "whenkit agent list")
   const profile = config.profiles.find((p) => p.label === label)
-  await forgetSilent(profile)
+  await forgetSilent(profile, undefined, true)
   removeProfile(config, label)
   console.error(
     client
@@ -393,6 +393,9 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
     const silent = new Set(
       config.profiles.flatMap((p) => p.grants.flatMap((g) => (g.silent ? [g.id] : []))),
     )
+    const edits = new Set(
+      config.profiles.flatMap((p) => p.grants.flatMap((g) => (g.edits ? [g.id] : []))),
+    )
     const refs = new Map(config.profiles.flatMap((p) => p.grants.map((g) => [g.id, g.ref])))
     for (const p of profiles) {
       console.log(
@@ -421,7 +424,8 @@ export async function inspectProfiles(args: string[], json: boolean, owner = fal
               ? "  ·  Adds events without asking"
               : g.addEvents
                 ? "  ·  Can add events"
-                : ""),
+                : "") +
+            (edits.has(g.id) ? "  ·  Changes your events without asking" : ""),
         )
       }
     }

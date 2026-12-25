@@ -36,7 +36,14 @@ import {
 } from "./clients.js"
 import { cli } from "./invocation.js"
 import { changeAccess, connectClient, repairConnection } from "./onboarding.js"
-import { allowEvents, allowSilent, askAgain, stopEvents } from "./events.js"
+import {
+  allowEvents,
+  allowSilent,
+  askAgain,
+  askAgainToChange,
+  setLimit,
+  stopEvents,
+} from "./events.js"
 import { revokeProfile } from "./profiles.js"
 import { accessChoice, accessMode, clientIds, type ClientId } from "./access.js"
 
@@ -354,12 +361,18 @@ export function setupChoices(config: Config, appleAvailable: boolean) {
 
 function eventChoices(grants: Config["profiles"][number]["grants"]) {
   const grant = grants.find((g) => g.write)
-  if (!grant) return [{ title: "Let it add events…", value: "events" }]
+  const edits = grants.some((g) => g.edits)
   return [
-    grant.silent
-      ? { title: "Ask before adding events", value: "ask" }
-      : { title: "Add events without asking…", value: "silent" },
-    { title: "Stop adding events", value: "stop" },
+    ...(!grant
+      ? [{ title: "Let it add events…", value: "events" }]
+      : [
+          grant.silent
+            ? { title: "Ask before adding events", value: "ask" }
+            : { title: "Add events without asking…", value: "silent" },
+          { title: "Stop adding events", value: "stop" },
+        ]),
+    ...(edits ? [{ title: "Ask before changing your events", value: "ask-changes" }] : []),
+    ...(edits || grant?.silent ? [{ title: "Hourly limit…", value: "limit" }] : []),
   ]
 }
 
@@ -427,6 +440,14 @@ export async function setupMenu(appleAvailable: boolean): Promise<SetupResult> {
     if (next === "ask") {
       await askAgain(choice.profile.label)
       return { exit: 0 }
+    }
+    if (next === "ask-changes") {
+      await askAgainToChange(choice.profile.label)
+      return { exit: 0 }
+    }
+    if (next === "limit") {
+      if (await setLimit(choice.profile.label)) return { exit: 0 }
+      continue
     }
     if (next === "stop") {
       await stopEvents(choice.profile.label)

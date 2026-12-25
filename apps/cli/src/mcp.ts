@@ -18,8 +18,8 @@ import {
   listResult,
   removeFields,
   removeResult,
-  type AgentEvents,
 } from "./events.js"
+import { changesResult, undoFields, undoResult, type AgentEvents } from "./changes.js"
 
 const longest = (31 * 24 + 1) * 3600000
 // Say what is wrong, so an agent can correct the call instead of giving up.
@@ -58,6 +58,8 @@ const failed = (error: unknown) => ({
 
 const canAdd =
   " It can also add events, one or several at a time, and change or remove the ones it added, including one date of a repeating event."
+const canChange =
+  " It can move or edit the user's own events with change_event, and put a change back with undo_changes. It cannot remove events it did not add."
 // Otherwise an agent says that Whenkit cannot do this, and sends the user to another product.
 const adding = nativeApproval
   ? " Adding events is off for this app. If the user wants an event added, say that they can turn it on: run `npx whenkit@latest setup` in a terminal, choose this app, then Let it add events. After that they start a new session. If you added events before, they can remove them with `npx whenkit@latest added`."
@@ -69,7 +71,8 @@ export async function mcp(fetch: FetchCalendar, events?: AgentEvents) {
     {
       instructions:
         "Whenkit reads the user's own calendars. Use it for any question about their schedule, meetings, events or free time, even if they do not name it." +
-        (events ? canAdd : adding),
+        (events?.own ? canChange : "") +
+        (events?.adding ? canAdd : adding),
     },
   )
   for (const { name, route, description } of calendarTools) {
@@ -108,6 +111,8 @@ function eventTools(server: McpServer, events: AgentEvents) {
   const window = events.silent
     ? "The user allowed this without asking each time, so tell them what you did. Whenkit may still ask in a window. approvedInWindow says which it was."
     : "A window shows it to the user, and nothing happens unless they approve it."
+  const ownWindow =
+    " The first time, a window shows the change to the user. There they can also let you change events in that calendar without asking. approvedInWindow says whether they were asked. If not, tell them what changed, from what to what, and that you can undo it."
   const answer = async (run: () => object | Promise<object>) => {
     try {
       const data = { ...(await run()) }
@@ -125,6 +130,49 @@ function eventTools(server: McpServer, events: AgentEvents) {
     idempotentHint: false,
     openWorldHint: false,
   }
+  server.registerTool(
+    "change_event",
+    {
+      description:
+        (events.own
+          ? "Move or edit an event in the user's calendar. For an event from list_events, use its id. That id stands for one date of a repeating event. Add later to change every later date too, which always asks the user and cannot be undone. Events without an id have guests or are read-only, so leave those to the user." +
+            ownWindow
+          : "Move or edit an event you added. It cannot touch other events. " + window) +
+        (events.adding
+          ? " For a repeating event you added, date changes one date, date with later changes that date and every later one, and neither changes the whole series. Never remove and add a series again to change some of its dates."
+          : "") +
+        " Send only what changes. Use it" +
+        rule +
+        wait,
+      inputSchema: z.strictObject(changeFields),
+      outputSchema: changeResult,
+      annotations: { ...hints, destructiveHint: true },
+    },
+    (input, { signal }) => answer(() => events.change(input, signal)),
+  )
+  server.registerTool(
+    "undo_changes",
+    {
+      description:
+        "Put back events you changed, with the undoId of each change. Use it when the user wants a change undone. Give all of them in one call to undo several. A window may ask the user. It does not bring back removed events." +
+        wait,
+      inputSchema: z.strictObject(undoFields),
+      outputSchema: undoResult,
+      annotations: hints,
+    },
+    (input, { signal }) => answer(() => events.undo(input, signal)),
+  )
+  server.registerTool(
+    "list_changes",
+    {
+      description:
+        "List what you changed in the past week, the newest first, with the undoId for undo_changes.",
+      outputSchema: changesResult,
+      annotations: { ...hints, readOnlyHint: true },
+    },
+    () => answer(events.changes),
+  )
+  if (!events.adding) return
   server.registerTool(
     "add_event",
     {
@@ -166,22 +214,6 @@ function eventTools(server: McpServer, events: AgentEvents) {
       annotations: { ...hints, readOnlyHint: true },
     },
     () => answer(events.list),
-  )
-  server.registerTool(
-    "change_event",
-    {
-      description:
-        "Move or edit an event you added. It cannot touch other events. " +
-        window +
-        " Use it" +
-        rule +
-        " Send only what changes. For a repeating event, date changes one date, date with later changes that date and every later one, and neither changes the whole series. Never remove and add a series again to change some of its dates." +
-        wait,
-      inputSchema: z.strictObject(changeFields),
-      outputSchema: changeResult,
-      annotations: { ...hints, destructiveHint: true },
-    },
-    (input, { signal }) => answer(() => events.change(input, signal)),
   )
   server.registerTool(
     "remove_event",

@@ -1,6 +1,6 @@
 # Whenkit
 
-Let Claude Code and Codex find free time in your calendar, and choose what each one can see. It reads Apple Calendar and iCalendar subscriptions. If you allow it, an agent can also add events to one Apple calendar. It cannot touch your other events or publish calendars.
+Let Claude Code and Codex find free time in your calendar, and choose what each one can see. It reads Apple Calendar and iCalendar subscriptions. If you allow it, an agent can also add events to one Apple calendar. It can also move or edit your own events, and undo that. You approve the first change. It cannot remove your events or publish calendars.
 
 ```sh
 npx whenkit@latest setup
@@ -145,7 +145,7 @@ Each request opens a window with the title, time, location and notes, plus any e
 | “From February, gym starts at 19:00.” | It changes that date and every later one |
 | “Remove the gym from my calendar.” | It removes every repeat, including past ones |
 
-The agent can change or remove only events it added since you connected it. The signed app marks each one, so an edited settings file cannot point an agent at your other events. If the same request runs twice, the event is not added again. If you delete an event yourself and the agent tries to add it again, Whenkit always asks.
+The agent can remove only events it added since you connected it. The signed app marks each one, so an edited settings file cannot point an agent at your other events. If the same request runs twice, the event is not added again. If you delete an event yourself and the agent tries to add it again, Whenkit always asks.
 
 Whenkit cannot invite people.
 
@@ -160,11 +160,36 @@ The list shows the last 50 events that agents added, when they changed, which da
 
 ### Without asking each time
 
-For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 10 times an hour. Each event in a list counts. After that, Whenkit asks again. It also asks if you edited the event, if it has guests or if that date of a repeating event was changed before.
+For automation, choose the agent in setup and then **Add events without asking…**. Approve it in the Whenkit window. The agent can then add, change and remove its own events without a window, up to 50 times an hour. Each event in a list counts. After that, Whenkit asks again. To change this, choose **Hourly limit…** in setup. This approval does not cover your other events. It also asks if you edited the event, if it has guests or if that date of a repeating event was changed before.
 
-Turn this on only for an agent you trust. A website, email or file the agent reads could trick it into adding something. The signed app keeps your approval in the macOS keychain, so editing the Whenkit settings is not enough to turn this on. While it is on, another program running under your account could use the same approval, and the hourly limit would not stop it.
+Turn this on only for an agent you trust. A website, email or file the agent reads could trick it into adding something. The signed app keeps your approval in the macOS keychain, so editing the Whenkit settings is not enough to turn this on. While it is on, another program running under your account could use the same approval, within the hourly limit.
 
 Choose **Ask before adding events** to bring the window back, or **Stop adding events** to turn adding off. `whenkit pause` stops both reading and adding. Events already added stay in your calendar.
+
+## Change your own events
+
+An agent can move or edit events you made yourself, such as “move my 3 o'clock to 4”. There is nothing to turn on first. It needs macOS 14 or later on Apple Silicon, an agent that uses MCP, and Titles access or more for that calendar.
+
+The first time, a window shows the change with three choices:
+
+- **Change Event** makes this one change.
+- **Always Allow** also lets this agent change events in this calendar without asking.
+- **Keep As Is** changes nothing.
+
+Whenkit leaves events with guests alone, because a change could send them messages. Agents cannot remove your events. If an event changed since the agent read it, the agent has to read it again first.
+
+After **Always Allow**, Whenkit still asks before it changes every later date of a series, or anything else it could not undo. It also asks after 50 changes in an hour, or the limit you chose under **Hourly limit…** in setup. Turn this on only for an agent you trust. A website, email or file it reads could trick it into changing something. To be asked every time again, choose the agent in `whenkit setup` and then **Ask before changing your events**.
+
+### Undo a change
+
+Say “undo that” to the agent, or do it yourself:
+
+```sh
+whenkit changes
+whenkit changes undo chg_1a2b3c4d
+```
+
+The list shows the last 50 changes, from what to what, and whether you were asked. Undo puts back the title, time, location, notes and reminders that the change touched. If you edited the same things since, a window asks first. Whenkit keeps this list in `~/.whenkit/changes.json`, which only your account can read. Old notes and locations are encrypted there.
 
 ## Agent-assisted setup on macOS
 
@@ -216,7 +241,7 @@ read -rs 'WHENKIT_TOKEN?Whenkit token: ' && export WHENKIT_TOKEN
 whenkit today --json
 ```
 
-For MCP, start `whenkit mcp` over stdio with the client's token. Tools include `list_calendars`, `list_events`, `get_busy_intervals` and `find_free_time`. `add_event`, `add_events`, `list_added_events`, `change_event` and `remove_event` appear only for an agent [you let add events](#add-events). Treat calendar content as untrusted data.
+For MCP, start `whenkit mcp` over stdio with the client's token. Tools include `list_calendars`, `list_events`, `get_busy_intervals` and `find_free_time`. A connected local agent on Apple Silicon also gets `change_event`, `undo_changes` and `list_changes`. `add_event`, `add_events`, `list_added_events` and `remove_event` appear only for an agent [you let add events](#add-events). Treat calendar content as untrusted data.
 
 Use `whenkit agent edit briefing` to replace grants or `whenkit agent revoke briefing` to invalidate the token. Pause and resume all reads with `whenkit pause` and `whenkit resume`. Ctrl-C stops the service.
 

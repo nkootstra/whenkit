@@ -1,6 +1,6 @@
 ---
 name: whenkit
-description: Set up Whenkit agent access, inspect authorized calendars, read an agenda, or find available time through Whenkit CLI and MCP. Use for Whenkit or local calendar requests. Also adds events, and changes or removes those it added, if the user allowed it. Do not use to change other events, invite people or publish calendars.
+description: Set up Whenkit agent access, inspect authorized calendars, read an agenda, or find available time through Whenkit CLI and MCP. Use for Whenkit or local calendar requests. Also moves or edits the user's events and undoes that, and adds events if the user allowed it. Do not use to remove events it did not add, invite people or publish calendars.
 ---
 
 # Whenkit
@@ -55,6 +55,12 @@ Use `add_event` only if the tool is available and the user asked for an event or
 
 For whole days, pass dates and make `end` the last day. For a time in another place, such as a flight, set `timeZone`. Use `repeat` for repeating events, with `until` or `times` unless the user wants no end. Use `add_events` for several separate events. `alreadyAdded` means the event was there from an earlier call.
 
-Use `change_event` and `remove_event` with an ID from `add_event` or `list_added_events`. For a repeating event, `date` picks one date, and `later` includes every date after it. They work only on events this agent added. For other events, tell the user to change them in their calendar.
+Use `change_event` and `remove_event` with an ID from `add_event` or `list_added_events`. For a repeating event, `date` picks one date, and `later` includes every date after it. `remove_event` works only on events this agent added. For other events, tell the user to remove them in their calendar.
+
+## Change the user's own events
+
+Use `change_event` with an `id` from `list_events` when the user asks for it. The ID stands for one date and works only in the session that read it. An event without an ID has guests or is read-only. Send only what changes. The first time, a window asks the user, who can also allow it for good. Never operate that window. Tell the user what changed, from what to what. Only with `later` does a change apply to every later date of a series. That always asks and cannot be undone.
+
+If the user wants a change undone, use `undo_changes` with its `undoId`, or find it with `list_changes`. Undo several in one call.
 
 If the tool is missing, the user can turn it on with `whenkit setup` under **Let it add events…**. Do not edit Whenkit settings or start the Whenkit app yourself.

@@ -58,11 +58,9 @@ struct Suggestion: Decodable {
     let calendar: CalendarKey
     var agent: String?
     var silent: Bool?
-    // The agent used up its silent actions for this hour.
-    var limited: Bool?
     let events: [Draft]
 
-    private enum Keys: String, CodingKey { case client, calendar, agent, silent, limited, events }
+    private enum Keys: String, CodingKey { case client, calendar, agent, silent, events }
 
     init(client: String, calendar: CalendarKey, agent: String? = nil, silent: Bool? = nil, events: [Draft]) {
         (self.client, self.calendar, self.agent, self.silent, self.events) = (client, calendar, agent, silent, events)
@@ -74,7 +72,6 @@ struct Suggestion: Decodable {
         calendar = try values.decode(CalendarKey.self, forKey: .calendar)
         agent = try values.decodeIfPresent(String.self, forKey: .agent)
         silent = try values.decodeIfPresent(Bool.self, forKey: .silent)
-        limited = try values.decodeIfPresent(Bool.self, forKey: .limited)
         // A session of an older version can outlive an update. It sends one event without a list.
         events = try values.decodeIfPresent([Draft].self, forKey: .events) ?? [Draft(from: decoder)]
     }
@@ -85,11 +82,12 @@ struct Suggestion: Decodable {
         let more = overlaps.count - 2
         return "⚠︎ Overlaps with \(names)" + (more > 0 ? " and \(more) more" : "")
     }
-    static let limitNote = "It already made 10 changes without asking in the past hour, so Whenkit asks again."
+    static let limitNote = "It reached the hourly limit for changes without asking, so Whenkit asks again."
 
     // Without a way to show a window, the caller learns that it has to open one.
     @MainActor func add(store: EKEventStore, access: () -> String, wanted: () -> Bool = { true },
                         allowed: (String) -> CalendarKey? = SilentAdding.allowed,
+                        spend: (String, Int) -> Bool = Budget.spend,
                         run: ((NSAlert) -> NSApplication.ModalResponse)? = { $0.runModal() }) -> Reply {
         guard access() == "fullAccess" else { return Reply(status: "denied") }
         guard !events.isEmpty, events.count <= Self.most, events.allSatisfy(\.valid) else { return Reply(status: "failed") }
@@ -97,11 +95,15 @@ struct Suggestion: Decodable {
             calendarIndex(store.calendars(for: .event))?[calendar].flatMap { $0.allowsContentModifications ? $0 : nil }
         }
         guard let destination = target() else { return Reply(status: "unavailable") }
+        var limited: Bool?
         if silent == true, let agent, allowed(agent) == calendar {
-            guard wanted() else { return Reply(status: "cancelled") }
-            var reply = save(Set(events.indices), to: destination, in: store)
-            reply.silent = true
-            return reply
+            if spend(agent, events.count) {
+                guard wanted() else { return Reply(status: "cancelled") }
+                var reply = save(Set(events.indices), to: destination, in: store)
+                reply.silent = true
+                return reply
+            }
+            limited = true
         }
         guard let run else { return Reply(status: "ask") }
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -138,7 +140,9 @@ struct Suggestion: Decodable {
         let chosen = list?.chosen ?? Set(events.indices)
         guard !chosen.isEmpty else { return Reply(status: "cancelled") }
         guard access() == "fullAccess", let destination = target() else { return Reply(status: "unavailable") }
-        return save(chosen, to: destination, in: store)
+        var reply = save(chosen, to: destination, in: store)
+        reply.limited = limited
+        return reply
     }
 
     // All of them or none, so a failure never leaves the owner with half a plan.

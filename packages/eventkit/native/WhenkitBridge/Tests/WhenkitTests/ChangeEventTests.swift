@@ -35,6 +35,7 @@ private final class Store: EKEventStore {
         event.endDate = Date(timeIntervalSince1970: 7200)
         return event
     }()
+    override func calendars(for entityType: EKEntityType) -> [EKCalendar] { [work] }
     var resynced = false
     var gone = false
     var saves = 0
@@ -58,7 +59,7 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
                             }) -> String {
     _ = NSApplication.shared
     return change.run(store: store, access: { "fullAccess" }, wanted: { wanted },
-                      allowed: { $0 == "a" ? calendar : nil }, key: key, ask: ask).status
+                      allowed: { $0 == "a" ? calendar : nil }, changing: { _ in [] }, spend: { _, _ in true }, key: key, ask: ask).status
 }
 
 @MainActor private func change(_ action: Change.Action, _ store: Store, silent: Bool? = nil) -> Change {
@@ -69,7 +70,7 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
 @MainActor @Test func onlyAnUntamperedReceiptReachesAnEvent() {
     let store = Store()
     let good = change(.remove, store)
-    let r = good.receipt
+    let r = good.receipt!
     let forged = Receipt(agent: r.agent, calendar: r.calendar, event: "someone-elses", external: r.external,
                          title: r.title, start: r.start, end: r.end, seal: r.seal)
     var unsigned = r
@@ -122,7 +123,7 @@ private let secret = SymmetricKey(data: Data(repeating: 7, count: 32))
     let remove = change(.remove, store, silent: true)
     #expect(run(remove, store, silentFor: calendar) == "removed" && store.removes == 1)
     // The history says whether the owner was asked.
-    let quiet = remove.run(store: store, access: { "fullAccess" }, allowed: { _ in calendar }, key: key, ask: no)
+    let quiet = remove.run(store: store, access: { "fullAccess" }, allowed: { _ in calendar }, spend: { _, _ in true }, key: key, ask: no)
     let asked = remove.run(store: store, access: { "fullAccess" }, allowed: { _ in nil }, key: key,
                            ask: { _ in .alertFirstButtonReturn })
     #expect(quiet.silent == true && asked.status == "removed" && asked.silent == nil && windows == 0)
@@ -197,7 +198,7 @@ private final class Series: EKEventStore {
                agent: "a", silent: true, date: date, later: later)
     }
     @MainActor func answer(_ change: Change, silent: Bool = true, ask: ((NSAlert) -> NSApplication.ModalResponse)? = nil) -> Reply {
-        change.run(store: self, access: { "fullAccess" }, allowed: { _ in silent ? self.work.key : nil }, key: key, ask: ask)
+        change.run(store: self, access: { "fullAccess" }, allowed: { _ in silent ? self.work.key : nil }, spend: { _, _ in true }, key: key, ask: ask)
     }
 }
 
@@ -216,7 +217,7 @@ private final class Series: EKEventStore {
     #expect(store.log == ["remove 18 one"] && store.dates.count == 3)
     // Two parts that did not come from this app are refused.
     var forged = store.request(.remove, date: "2027-03-11")
-    var part = forged.receipt
+    var part = forged.receipt!
     part.seal = nil
     forged.parts = [part]
     #expect(store.answer(forged).status == "unknown")
@@ -298,4 +299,225 @@ private final class Series: EKEventStore {
     #expect(last.rule()?.daysOfTheWeek?.first?.weekNumber == -1)
     #expect(Repeat(every: "month", on: [6]).rule() == nil && Repeat(every: "month", on: [6], nth: 7).rule() == nil)
     #expect(reminderText(0) == "Reminder at the start" && reminderText(90).contains("1"))
+}
+
+// How the owner's own events are changed: no receipt, and a permission of their own.
+private struct Desk {
+    var trusted: [CalendarKey] = []
+    var adding: CalendarKey?
+    var budget = 50
+    var answer: NSApplication.ModalResponse?
+
+    @MainActor func run(_ change: Change, _ store: EKEventStore, during: @escaping () -> Void = {},
+                        always: @escaping (CalendarKey) -> Void = { _ in }, look: @escaping (NSAlert) -> Void = { _ in }) -> Reply {
+        _ = NSApplication.shared
+        return change.run(store: store, access: { "fullAccess" }, allowed: { _ in adding }, changing: { $0 == "a" ? trusted : [] },
+                          always: { _, _, calendar in always(calendar); return true }, spend: { _, count in count <= budget }, key: key,
+                          ask: answer.map { answer in { alert in look(alert); during(); return answer } })
+    }
+}
+
+@MainActor private func own(_ event: EKEvent, later: Bool? = nil) -> Change {
+    var target = Own(event)
+    target?.calendar = event.calendar.key
+    var change = Change(action: .change, own: target, client: "Claude Code", agent: "a", silent: true, later: later)
+    change.title = "Dentist, bring card"
+    return change
+}
+
+@MainActor @Test func ownEventsNeedTheirOwnPermission() {
+    let store = Store()
+    let work = store.work.key
+    let change = own(store.item)
+    // Adding without asking promised to leave these alone.
+    #expect(Desk(adding: work).run(change, store).status == "ask")
+    #expect(Desk(trusted: [CalendarKey(source: "test", calendar: "other")]).run(change, store).status == "ask")
+    #expect(Desk(trusted: [work], budget: 0).run(change, store).status == "ask")
+    #expect(store.saves == 0)
+    var stranger = change
+    stranger.agent = "b"
+    #expect(Desk(trusted: [work]).run(stranger, store).status == "ask")
+    let remove = Change(action: .remove, own: change.own, agent: "a", silent: true)
+    #expect(Desk(trusted: [work]).run(remove, store).status == "failed" && store.removes == 0)
+
+    let quiet = Desk(trusted: [work]).run(change, store)
+    // A receipt would let the agent remove the event.
+    #expect(quiet.status == "changed" && quiet.silent == true && quiet.undo != nil && quiet.receipt == nil && quiet.parts == nil)
+    #expect(store.saves == 1 && store.item.title == "Dentist, bring card")
+    // The agent read the event before this change.
+    #expect(Desk(trusted: [work]).run(change, store).status == "stale")
+}
+
+@MainActor @Test func theWindowOffersToStopAskingOnlyForChangesItCanUndo() {
+    let store = Store()
+    var approved = [CalendarKey]()
+    let asked = Desk(answer: .alertSecondButtonReturn).run(own(store.item), store, always: { approved.append($0) }, look: { alert in
+        #expect(alert.buttons.map(\.title) == ["Change Event", "Always Allow", "Keep As Is"])
+        #expect(alert.buttons.map(\.keyEquivalent) == ["", "", "\u{1b}"])
+        #expect(alert.informativeText.contains("any event without guests in this calendar"))
+        #expect(!alert.informativeText.contains("Whenkit added it"))
+    })
+    #expect(asked.status == "changed" && asked.always == true && asked.silent == nil && approved == [store.work.key])
+
+    // The second button means no here.
+    let series = Series()
+    let later = own(series.dates[1], later: true)
+    #expect(Desk(trusted: [series.work.key]).run(later, series).status == "ask")
+    let refused = Desk(trusted: [series.work.key], answer: .alertSecondButtonReturn).run(later, series, always: { approved.append($0) }, look: { alert in
+        #expect(alert.buttons.map(\.title) == ["Change These Dates", "Keep As Is"])
+        #expect(alert.informativeText.contains("can’t undo this"))
+    })
+    #expect(refused.status == "cancelled" && series.log.isEmpty && approved.count == 1)
+    let done = Desk(answer: .alertFirstButtonReturn).run(later, series)
+    #expect(done.status == "changed" && done.undo == nil && done.receipt == nil && series.log.first == "save 11 later")
+
+    // An edit while the window is open means it showed something else.
+    let edited = Store()
+    let reply = Desk(answer: .alertFirstButtonReturn).run(own(edited.item), edited, during: { edited.item.notes = "New" })
+    #expect(reply.status == "stale" || reply.status == "failed")
+    #expect(edited.saves == 0)
+}
+
+@MainActor @Test func oneDateOfAnOwnSeriesIsTheOneTheAgentRead() {
+    let store = Series()
+    var change = own(store.dates[2])
+    (change.title, change.location) = (nil, "Other pool")
+    let reply = Desk(trusted: [store.work.key]).run(change, store)
+    #expect(reply.status == "changed" && store.log == ["save 18 one"])
+    #expect(store.dates.map(\.location) == [nil, nil, "Other pool", nil])
+    let undone = Desk(trusted: [store.work.key]).run(Change(action: .undo, undo: reply.undo, agent: "a", silent: true), store)
+    #expect(undone.status == "undone" && undone.receipt == nil && store.dates[2].location == nil)
+}
+
+@MainActor @Test func undoPutsBackEverythingTheChangeTouched() {
+    let store = Store()
+    let event = store.item
+    let place = EKStructuredLocation(title: "Main Street")
+    place.geoLocation = CLLocation(latitude: 52, longitude: 5)
+    event.structuredLocation = place
+    event.notes = "Private"
+    event.timeZone = TimeZone(identifier: "America/New_York")
+    event.alarms = [EKAlarm(relativeOffset: -600), EKAlarm(absoluteDate: Date(timeIntervalSince1970: 60))]
+    let before = Look(event)
+    var change = own(event)
+    (change.start, change.end, change.location, change.notes, change.reminder) = (7_200_000, 9_000_000, "Elsewhere", "New", 5)
+    let desk = Desk(trusted: [store.work.key])
+    let reply = desk.run(change, store)
+    #expect(reply.status == "changed" && Look(event) != before && event.alarms?.count == 1)
+    // Old notes must not be readable in the list that the command keeps.
+    let stored = String(decoding: reply.undo ?? Data(), as: UTF8.self)
+    #expect(!stored.isEmpty && !stored.contains("Private"))
+
+    let undo = Change(action: .undo, undo: reply.undo, agent: "a", silent: true)
+    #expect(Desk().run(undo, store).status == "ask")
+    #expect(Desk(adding: store.work.key).run(undo, store).status == "ask")
+    var other = undo
+    other.agent = "b"
+    #expect(desk.run(other, store).status == "unknown")
+    var forged = undo
+    forged.undo?[20] ^= 1
+    #expect(desk.run(forged, store).status == "unknown")
+    // The owner edited it since, so they decide.
+    event.title = "Mine now"
+    #expect(desk.run(undo, store).status == "ask")
+    let refused = Desk(answer: .alertSecondButtonReturn).run(undo, store, look: { alert in
+        #expect(alert.messageText == "Put back “Mine now”?" && alert.informativeText.contains("changed again since"))
+        #expect(alert.informativeText.contains("Notes: Private"))
+    })
+    #expect(refused.status == "cancelled")
+    event.title = "Dentist, bring card"
+    let undone = desk.run(undo, store)
+    #expect(undone.status == "undone" && undone.silent == true)
+    #expect(Look(event) == before)
+}
+
+@MainActor @Test func aReceiptDoesNotCarryAnOwnChangePastItsChecks() {
+    let store = Store()
+    var change = own(store.item)
+    change.receipt = Receipt.issue(for: store.item, agent: "a", key: key)
+    #expect(Desk(trusted: [store.work.key]).run(change, store).status == "failed")
+    change.receipt = nil
+    change.parts = []
+    #expect(Desk(trusted: [store.work.key]).run(change, store).status == "failed" && store.saves == 0)
+}
+
+@MainActor @Test func undoKeepsTheOwnersOtherEditsVisible() {
+    let store = Store()
+    let desk = Desk(adding: store.work.key)
+    var move = change(.change, store, silent: true)
+    (move.start, move.end) = (7_200_000, 9_000_000)
+    let moved = desk.run(move, store)
+    store.item.title = "Dentist with Bob"
+    let undone = desk.run(Change(action: .undo, undo: moved.undo, agent: "a", silent: true), store)
+    // A new receipt would describe the owner's title as the agent's.
+    #expect(undone.status == "undone" && undone.receipt == nil && store.item.title == "Dentist with Bob")
+}
+
+@MainActor @Test func undoingWhatTheOwnerApprovedCountsTowardTheLimit() {
+    let store = Store()
+    let approved = Desk(answer: .alertFirstButtonReturn).run(own(store.item), store)
+    let undo = Change(action: .undo, undo: approved.undo, agent: "a", silent: true)
+    #expect(Desk(trusted: [store.work.key], budget: 0).run(undo, store).status == "ask")
+    #expect(Desk(trusted: [store.work.key], budget: 1).run(undo, store).status == "undone")
+    let quiet = Desk(trusted: [store.work.key], budget: 1).run(own(store.item), store)
+    let free = Change(action: .undo, undo: quiet.undo, agent: "a", silent: true)
+    #expect(Desk(trusted: [store.work.key], budget: 0).run(free, store).status == "undone")
+}
+
+@MainActor @Test func aDateThatMovedDoesNotLeadToTheLaterOnes() {
+    let store = Series()
+    store.dates[2].title = "Moved"
+    #expect(Desk(trusted: [store.work.key]).run(own(store.dates[2], later: true), store).status == "detached" && store.log.isEmpty)
+}
+
+private final class ReadOnly: EKCalendar {
+    override var allowsContentModifications: Bool { false }
+}
+private final class Meeting: EKEvent {
+    override var eventIdentifier: String! { "event-1" }
+    override var hasAttendees: Bool { true }
+}
+
+@MainActor @Test func meetingsWithGuestsAndReadOnlyCalendarsStayAsTheyAre() {
+    let store = Store()
+    let change = own(store.item)
+    #expect(Own.key(store.item) != nil)
+    object_setClass(store.item, Meeting.self)
+    #expect(Own.key(store.item) == nil)
+    // Guests can arrive after the agent read the event.
+    #expect(Desk(trusted: [store.work.key], answer: .alertFirstButtonReturn).run(change, store).status == "guests")
+    object_setClass(store.item, Item.self)
+    object_setClass(store.work, ReadOnly.self)
+    #expect(Own.key(store.item) == nil)
+    #expect(Desk(trusted: [store.work.key], answer: .alertFirstButtonReturn).run(change, store).status == "unavailable")
+    #expect(store.saves == 0)
+}
+
+@MainActor @Test func aChangeThatCannotBeUndoneAlwaysAsks() {
+    let store = Store()
+    let arrive = EKAlarm(relativeOffset: 0)
+    arrive.structuredLocation = EKStructuredLocation(title: "Home")
+    arrive.proximity = .enter
+    store.item.alarms = [arrive]
+    #expect(Desk(trusted: [store.work.key]).run(own(store.item), store).status == "ask" && store.saves == 0)
+}
+
+@MainActor @Test func theHourlyLimitForgetsAfterAnHourAndTakesAWindowToChange() {
+    _ = NSApplication.shared
+    var budget = Budget()
+    let hour: Int64 = 3_600_000
+    let answers = [(49, hour), (2, hour), (1, hour), (1, 2 * hour - 1), (50, 2 * hour)].map { budget.spend($0.0, now: $0.1) }
+    #expect(answers == [true, false, true, false, true])
+    var open = Budget(most: 0)
+    let unlimited = open.spend(1000, now: 0)
+    #expect(unlimited)
+    let request = Budget.Request(agent: "a", client: "Claude Code", most: 0)
+    var saved = [Int]()
+    let save: (Budget, String) -> Bool = { budget, _ in saved.append(budget.most); return true }
+    #expect(request.ask(save: save, run: { _ in .alertSecondButtonReturn }).status == "cancelled" && saved.isEmpty)
+    let approved = request.ask(save: save, run: { alert in
+        #expect(alert.messageText.contains("without an hourly limit") && alert.buttons[0].keyEquivalent == "")
+        return .alertFirstButtonReturn
+    })
+    #expect(approved.status == "approved" && saved == [0])
 }

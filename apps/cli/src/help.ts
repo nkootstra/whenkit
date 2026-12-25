@@ -60,6 +60,7 @@ const commands: Record<string, [string, string, string]> = {
   "agent edit": ["NAME", "Change what a profile can read. Needs its owner.", "agent edit personal"],
   "agent revoke": ["NAME", "Remove a profile and invalidate its token.", "agent revoke planning"],
   added: ["[remove ID] [--json]", "List the events your agents added, or remove one.", "added"],
+  changes: ["[undo ID] [--json]", "List what your agents changed, or put it back.", "changes"],
   serve: ["", "Run the local service for scripts and agents.", "serve"],
   mcp: [
     "[install NAME ...]",

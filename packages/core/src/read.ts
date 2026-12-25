@@ -14,6 +14,8 @@ export const Grant = Schema.Struct({
   write: Schema.optionalKey(Schema.Boolean),
   // Without asking each time. The Mac app checks its own record of the approval as well.
   silent: Schema.optionalKey(Schema.Boolean),
+  // The agent may change the owner's own events here without asking. The Mac app checks this too.
+  edits: Schema.optionalKey(Schema.Boolean),
 })
 export interface Grant extends Schema.Schema.Type<typeof Grant> {}
 
@@ -58,6 +60,8 @@ export const Occurrence = Schema.Struct({
   details: Schema.optionalKey(EventDetails),
   startDate: Schema.optional(Schema.String),
   endDate: Schema.optional(Schema.String),
+  // Points the provider to this event if an agent changes it. It never leaves this computer.
+  key: Schema.optionalKey(Schema.String),
 })
 export interface Occurrence extends Schema.Schema.Type<typeof Occurrence> {}
 

@@ -181,10 +181,10 @@ test("the tool exists only for an agent that may suggest events", async (t) => {
   assert.deepEqual(on.marked, ["Mine"])
   if (mac)
     assert.deepEqual(on.names, [
+      "change_event",
       "add_event",
       "add_events",
       "list_added_events",
-      "change_event",
       "remove_event",
     ])
   t.mock.method(console, "error", () => {})
@@ -196,7 +196,7 @@ test("the tool exists only for an agent that may suggest events", async (t) => {
   if (mac) assert.match(off.instructions, /turn it on.*whenkit@latest setup/)
 })
 
-test("only the owner's window turns on silent adding, and it is limited", async (t) => {
+test("only the owner's window turns on silent adding", async (t) => {
   t.mock.method(console, "error", () => {})
   const mine = () => load().profiles[0].grants.find((g) => g.alias === "Mine")
   for (const status of ["cancelled", "failed", "denied", "unavailable"]) {
@@ -220,14 +220,8 @@ test("only the owner's window turns on silent adding, and it is limited", async 
   })
   assert.deepEqual(permission.calendar, key)
   assert.equal(addingMode(file), mac ? "silent" : "off")
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
-  for (let n = 0; n < 10; n++) assert.equal(await add(), true)
-  assert.equal(asked.agent, permission.agent)
-  assert.equal(await add(), undefined)
-  // The window explains why it is there, and the agent can say so too.
-  assert.equal(asked.limited, true)
-  t.mock.timers.tick(3600001)
   assert.equal(await add(), true)
+  assert.equal(asked.agent, permission.agent)
   const forgotten = []
   await askAgain("claude", async (raw) => {
     forgotten.push(JSON.parse(raw).agent)
@@ -276,6 +270,9 @@ test("moving access to another calendar keeps suggestions but asks again", async
   assert.deepEqual(keepWriting("a", old), { write: true, silent: true })
   assert.deepEqual(keepWriting("b", old), { write: true })
   assert.deepEqual(keepWriting("a"), {})
+  const edits = { ref: "a", edits: true }
+  assert.deepEqual(keepWriting("a", edits, "agenda"), { edits: true })
+  assert.deepEqual(keepWriting("a", edits, "busy"), {})
 })
 
 const reply = (status, receipt = { seal: "new" }) => JSON.stringify({ v: 1, status, receipt })
@@ -538,34 +535,6 @@ test("several events share one window, and the user can leave some out", async (
   await assert.rejects(addEvents(file, { events: [event, event] }, undefined, never), /same event/)
 })
 
-test("several silent events count one by one", async () => {
-  const config = load()
-  config.profiles[0].grants[1].silent = true
-  save(config)
-  const asked = []
-  const add = (titles) =>
-    addEvents(
-      file,
-      { events: titles.map((title) => ({ ...event, title })) },
-      undefined,
-      async (raw) => {
-        const { silent, limited, events } = JSON.parse(raw)
-        asked.push([silent, limited])
-        const results = events.map(() => ({ added: true, receipt: {} }))
-        return JSON.stringify({ v: 1, status: "added", silent, results })
-      },
-    )
-  assert.equal((await add([..."abcdef"])).approvedInWindow, false)
-  const over = await add([..."ghijk"])
-  assert.match(over.note, /at most 10 changes an hour/)
-  assert.equal((await add([..."lmno"])).approvedInWindow, false)
-  assert.deepEqual(asked, [
-    [true, undefined],
-    [undefined, true],
-    [true, undefined],
-  ])
-})
-
 test("time zones and monthly weekdays are checked before the window opens", () => {
   const call = {
     title: "Call",
@@ -597,20 +566,18 @@ test("time zones and monthly weekdays are checked before the window opens", () =
     assert.throws(() => prepare({ ...friday, ...change }), message)
 })
 
-test("changes count toward the limit, and without a history the window decides", async () => {
+test("without a history the window decides", async () => {
   const config = load()
   config.profiles[0].grants[1].silent = true
   save(config)
   const { id } = await added()
-  const silent = []
-  const change = async (raw) => {
-    silent.push(JSON.parse(raw).silent === true)
-    // A window the app opened anyway does not count toward the limit.
-    return JSON.stringify({ v: 1, status: "changed", receipt: {}, silent: silent.length > 2 })
-  }
-  for (let n = 0; n < 13; n++)
-    await changeEvent(file, { id, title: "Name " + n }, undefined, change)
-  assert.deepEqual(silent, [...Array(12).fill(true), false])
+  // The app counts, and says when that is why it asked.
+  const over = await changeEvent(file, { id, title: "Name" }, undefined, async (raw) => {
+    assert.equal(JSON.parse(raw).silent, true)
+    return JSON.stringify({ v: 1, status: "changed", receipt: {}, limited: true })
+  })
+  assert.equal(over.approvedInWindow, true)
+  assert.match(over.note, /hourly limit/)
   const history = join(HOME, ".whenkit", "added.json")
   writeFileSync(history, "broken", { mode: 0o600 })
   let request

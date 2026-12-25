@@ -31,6 +31,11 @@ struct EventTime: Equatable {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
+    static func text(day: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: day)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     func text(locale: Locale = .current, zone: TimeZone = .current) -> String {
         let format = DateIntervalFormatter()
         format.locale = locale

@@ -57,6 +57,7 @@ export function project(
         title: details ? item.title : hideMeetingLinks(item.title),
         ...dates,
         blocksTime: item.blocksTime && end > start,
+        ...(item.key ? { key: item.key } : {}),
         ...(details && item.details
           ? { details: projectDetails(item.details, item.title, item.location) }
           : {}),

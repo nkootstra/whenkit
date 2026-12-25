@@ -25,6 +25,7 @@ const participant = z.strictObject({
   isCurrentUser: z.boolean().optional(),
 })
 const fields = {
+  id: z.string().optional().describe("For change_event. Missing if you cannot change this event."),
   details: z
     .strictObject({
       organizer: participant.optional(),

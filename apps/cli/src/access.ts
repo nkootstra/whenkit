@@ -39,9 +39,11 @@ export function accessMode(
 }
 // Changing what an agent can see leaves what it may add alone.
 // The approval to skip the window is for one exact calendar.
-export const keepWriting = (ref: string, old?: Grant) => ({
+export const keepWriting = (ref: string, old?: Grant, access?: Grant["access"]) => ({
   ...(old?.write ? { write: true } : {}),
   ...(old?.silent && old.ref === ref ? { silent: true } : {}),
+  // Changing the owner's own events needs titles.
+  ...(old?.edits && old.ref === ref && access === "agenda" ? { edits: true } : {}),
 })
 export function publicGrant(grant: Grant) {
   const { id, alias, locations, details, write } = grant
